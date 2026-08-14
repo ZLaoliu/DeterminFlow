@@ -2,32 +2,42 @@
  * NodePalette - 节点类型面板
  *
  * 从后端 API 动态加载已注册的节点类型（Agent / 审批 / ...），
- * 参照 bk-sops 插件设计哲学，节点类型与编排引擎解耦合。
+ * 参照 bk-sops 插件设计哲学，节点类型与编排引擎解耦。
+ *
+ * 拖拽说明：使用 Pointer Events 实现节点拖拽（替代 HTML5 DnD——
+ * WebView2 下原生 DnD 不可靠）。按下节点卡片 → 拖动 → 松手时若光标
+ * 落在画布（[data-df-canvas]）上，派发 window 级 "df-node-drop" 事件，
+ * 由 WorkflowCanvas 接收并放置节点。键盘 Enter/Space 直接放置到画布中心。
  */
-import { useEffect, useState } from "react";
-import type { DragEvent, KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent, PointerEvent } from "react";
 import { Bot, CheckSquare, User, HelpCircle } from "lucide-react";
 import { fetchNodeTypes } from "../../lib/api";
 import { NodeTypeOption, NODE_TYPE_COLORS } from "../../types";
 
 const NODE_DRAG_PREFIX = "application/workflow-node:";
 
-const onDragStart = (event: DragEvent, nodeType: string) => {
-  event.dataTransfer.setData(`${NODE_DRAG_PREFIX}${nodeType}`, nodeType);
-  event.dataTransfer.effectAllowed = "move";
-};
+/** 在画布上放置节点的统一事件（指针拖拽与键盘共用）。 */
+function dispatchNodeDrop(nodeType: string, clientX: number, clientY: number) {
+  window.dispatchEvent(
+    new CustomEvent("df-node-drop", {
+      detail: { nodeType, clientX, clientY },
+    }),
+  );
+}
 
-/** 通用拖拽键盘触发：Enter/Space 模拟 dragstart */
-const handleDragKeyDown = (e: KeyboardEvent) => {
-  if (e.key === "Enter" || e.key === " ") {
-    e.preventDefault();
-    const dragEvent = new globalThis.DragEvent("dragstart", {
-      bubbles: true,
-      cancelable: true,
-      dataTransfer: new DataTransfer(),
-    });
-    e.currentTarget.dispatchEvent(dragEvent);
-  }
+/** 键盘触发：Enter/Space 把节点放到画布中心（替代模拟 dragstart）。 */
+const handleDragKeyDown = (e: KeyboardEvent, nodeType: string) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  e.preventDefault();
+  const canvas = document.querySelector<HTMLElement>("[data-df-canvas]");
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  dispatchNodeDrop(
+    nodeType,
+    rect.left + rect.width / 2,
+    rect.top + rect.height / 2,
+  );
 };
 
 const ICON_MAP: Record<string, React.ReactNode> = {
@@ -39,6 +49,32 @@ const ICON_MAP: Record<string, React.ReactNode> = {
 export default function NodePalette() {
   const [nodeTypes, setNodeTypes] = useState<NodeTypeOption[]>([]);
   const [loading, setLoading] = useState(true);
+  const dragRef = useRef<{ nodeType: string } | null>(null);
+
+  /** 指针拖拽开始：左键按下记录类型并捕获指针。 */
+  const handlePointerDown = (e: PointerEvent<HTMLDivElement>, nodeType: string) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragRef.current = { nodeType };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  /** 指针拖拽结束：光标落在画布上则派发放置事件。 */
+  const handlePointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    const { nodeType } = dragRef.current;
+    dragRef.current = null;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    if (!el) return;
+    let target: HTMLElement | null = el as HTMLElement;
+    while (target && target !== document.body) {
+      if (target.hasAttribute?.("data-df-canvas")) {
+        dispatchNodeDrop(nodeType, e.clientX, e.clientY);
+        return;
+      }
+      target = target.parentElement;
+    }
+  };
 
   useEffect(() => {
     fetchNodeTypes()
@@ -86,13 +122,13 @@ export default function NodePalette() {
           return (
             <div key={nt.node_type} className="space-y-0.5" role="listitem">
               <div
-                draggable
-                onDragStart={(e) => onDragStart(e, nt.node_type)}
+                onPointerDown={(e) => handlePointerDown(e, nt.node_type)}
+                onPointerUp={handlePointerUp}
                 className="group flex items-start gap-2.5 p-2.5 rounded-lg bg-slate-950 border border-indigo-500/10 hover:border-indigo-500/40 cursor-grab active:cursor-grabbing transition-all duration-200 hover:shadow-md hover:shadow-indigo-500/5 hover:translate-x-0.5"
                 role="button"
                 aria-label={`拖拽添加 ${nt.label}`}
                 tabIndex={0}
-                onKeyDown={handleDragKeyDown}
+                onKeyDown={(e) => handleDragKeyDown(e, nt.node_type)}
               >
                 <div
                   className="w-6 h-6 rounded shrink-0 flex items-center justify-center text-white"
@@ -126,13 +162,13 @@ export default function NodePalette() {
         </h3>
         <div className="space-y-2" role="list" aria-label="流程控制节点">
           <div
-            draggable
-            onDragStart={(e) => onDragStart(e, "parallel_gateway")}
+            onPointerDown={(e) => handlePointerDown(e, "parallel_gateway")}
+            onPointerUp={handlePointerUp}
             className="group flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-purple-500/10 hover:border-purple-500/40 cursor-grab active:cursor-grabbing transition-all duration-200 hover:shadow-md"
             role="listitem"
             aria-label="拖拽添加并行网关"
             tabIndex={0}
-            onKeyDown={handleDragKeyDown}
+            onKeyDown={(e) => handleDragKeyDown(e, "converge_gateway")}
           >
             <div className="w-5 h-5 rotate-45 rounded border-2 border-purple-500 flex items-center justify-center text-xs font-bold text-purple-500" aria-hidden="true">
               <span className="-rotate-45">∥</span>
@@ -143,13 +179,13 @@ export default function NodePalette() {
             </div>
           </div>
           <div
-            draggable
-            onDragStart={(e) => onDragStart(e, "converge_gateway")}
+            onPointerDown={(e) => handlePointerDown(e, "converge_gateway")}
+            onPointerUp={handlePointerUp}
             className="group flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-amber-500/10 hover:border-amber-500/40 cursor-grab active:cursor-grabbing transition-all duration-200 hover:shadow-md"
             role="listitem"
             aria-label="拖拽添加汇聚网关"
             tabIndex={0}
-            onKeyDown={handleDragKeyDown}
+            onKeyDown={(e) => handleDragKeyDown(e, "condition_gateway")}
           >
             <div className="w-5 h-5 rotate-45 rounded border-2 border-amber-500 flex items-center justify-center text-xs font-bold text-amber-500" aria-hidden="true">
               <span className="-rotate-45">⋈</span>
@@ -160,13 +196,13 @@ export default function NodePalette() {
             </div>
           </div>
           <div
-            draggable
-            onDragStart={(e) => onDragStart(e, "condition_gateway")}
+            onPointerDown={(e) => handlePointerDown(e, "condition_gateway")}
+            onPointerUp={handlePointerUp}
             className="group flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-blue-500/10 hover:border-blue-500/40 cursor-grab active:cursor-grabbing transition-all duration-200 hover:shadow-md"
             role="listitem"
             aria-label="拖拽添加条件网关"
             tabIndex={0}
-            onKeyDown={handleDragKeyDown}
+            onKeyDown={(e) => handleDragKeyDown(e, "parallel_gateway")}
           >
             <div className="w-5 h-5 rotate-45 rounded border-2 border-blue-500 flex items-center justify-center text-xs font-bold text-blue-500" aria-hidden="true">
               <span className="-rotate-45">?</span>
@@ -177,23 +213,13 @@ export default function NodePalette() {
             </div>
           </div>
           <div
-            draggable
-            onDragStart={(e) => onDragStart(e, "loop_gateway")}
+            onPointerDown={(e) => handlePointerDown(e, "loop_gateway")}
+            onPointerUp={handlePointerUp}
             className="group flex items-center gap-2 p-2 rounded-lg bg-slate-950 border border-emerald-500/10 hover:border-emerald-500/40 cursor-grab active:cursor-grabbing transition-all duration-200 hover:shadow-md"
             role="listitem"
             aria-label="拖拽添加循环网关"
             tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                const dragEvent = new DragEvent("dragstart", {
-                  bubbles: true,
-                  cancelable: true,
-                  dataTransfer: new DataTransfer(),
-                });
-                e.currentTarget.dispatchEvent(dragEvent);
-              }
-            }}
+            onKeyDown={(e) => handleDragKeyDown(e, "loop_gateway")}
           >
             <div className="w-5 h-5 rotate-45 rounded border-2 border-emerald-500 flex items-center justify-center text-xs font-bold text-emerald-500" aria-hidden="true">
               <span className="-rotate-45">↻</span>

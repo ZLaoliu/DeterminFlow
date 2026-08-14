@@ -91,66 +91,13 @@ export default function WorkflowToolbar({
       .finally(() => setStarting(false));
   };
 
-  const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
-  const leaveConfirmRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (showLeaveConfirm && leaveConfirmRef.current) {
-      leaveConfirmRef.current.focus();
-    }
-  }, [showLeaveConfirm]);
-
+  // 返回确认由 WorkflowPage 的 handleBack 统一处理（避免双层确认弹窗）
   const handleBack = () => {
-    if (mode === "editor" && hasUnsaved) {
-      setShowLeaveConfirm(true);
-      return;
-    }
-    onBack();
-  };
-
-  const confirmLeave = () => {
-    setShowLeaveConfirm(false);
     onBack();
   };
 
   return (
     <>
-    {/* 未保存离开确认对话框 */}
-    {showLeaveConfirm && (
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-        onClick={() => setShowLeaveConfirm(false)}
-        onKeyDown={(e) => { if (e.key === "Escape") setShowLeaveConfirm(false); }}
-        role="dialog"
-        aria-modal="true"
-        aria-label="确认离开编辑"
-      >
-        <div
-          className="bg-slate-800 border border-indigo-500/20 rounded-lg p-5 max-w-sm w-full mx-4 shadow-2xl"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <h3 className="text-sm font-semibold text-slate-200 mb-2">未保存的更改</h3>
-          <p className="text-xs text-slate-400 mb-4">您有未保存的更改，确定要离开吗？</p>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowLeaveConfirm(false)}
-              className="px-3 py-1.5 rounded text-xs bg-slate-700 hover:bg-slate-600 text-slate-300 transition-colors cursor-pointer"
-            >
-              取消
-            </button>
-            <button
-              ref={leaveConfirmRef}
-              type="button"
-              onClick={confirmLeave}
-              className="px-3 py-1.5 rounded text-xs bg-amber-500 hover:bg-amber-600 text-white transition-colors cursor-pointer"
-            >
-              离开
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
     <div className="h-12 px-4 bg-slate-900 border-b border-indigo-500/10 flex items-center justify-between shrink-0 select-none">
       {/* Left */}
       <div className="flex items-center gap-3">

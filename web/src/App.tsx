@@ -189,8 +189,9 @@ function App() {
               </div>
             </header>
 
-            {/* Main Content */}
-            <main className="min-h-0 flex-1 overflow-y-auto overscroll-none pt-14" role="main" aria-label="主内容区域">
+            {/* Main Content：overflow-hidden 防止被无高度约束页面撑出滚动条
+                导致滚轮把整个主页面滚上去（页面各自维护自身滚动容器） */}
+            <main className="min-h-0 flex-1 overflow-hidden overscroll-none pt-14" role="main" aria-label="主内容区域">
               <Suspense fallback={<PageLoadingFallback />}>
                 {CorePage ? <CorePage /> : ExtensionPage ? <ExtensionPage /> : null}
               </Suspense>

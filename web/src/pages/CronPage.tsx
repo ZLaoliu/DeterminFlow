@@ -200,7 +200,7 @@ export default function CronPage() {
   };
 
   return (
-    <div className="container mx-auto p-6 space-y-6">
+    <div className="container mx-auto p-6 space-y-6 h-[calc(100dvh-3.5rem)] overflow-y-auto">
       <section aria-label="页面标题" className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Cron 定时任务</h1>
