@@ -3,48 +3,57 @@ import {
   DESKTOP_ONBOARDING_PENDING_VALUE,
 } from "./firstRunOnboardingModel";
 
-type InvokeDesktop = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+/**
+ * 桌面 onboarding 状态读写。
+ * Electron 壳：window.desktopBridge.getOnboardingStatus / setOnboardingStatus
+ * （preload contextBridge 注入）；旧 Tauri 壳：invoke 命令；浏览器：回退 null。
+ */
 
-async function invokeDesktop(
-  command: string,
-  args?: Record<string, unknown>,
-): Promise<unknown> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke(command, args);
+interface DesktopBridgeLike {
+  getOnboardingStatus?: () => Promise<string | null>;
+  setOnboardingStatus?: (status: string) => Promise<unknown>;
 }
 
-export async function ensureDesktopOnboardingStatus(
-  invoke: InvokeDesktop = invokeDesktop,
-): Promise<string> {
-  const status = await invoke("get_desktop_onboarding_status");
+function bridge(): DesktopBridgeLike | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as { desktopBridge?: DesktopBridgeLike };
+  return w.desktopBridge ?? null;
+}
+
+async function readStatus(): Promise<string | null> {
+  const b = bridge();
+  if (!b?.getOnboardingStatus) return null;
+  return b.getOnboardingStatus();
+}
+
+async function writeStatus(status: string): Promise<void> {
+  const b = bridge();
+  if (!b?.setOnboardingStatus) return;
+  await b.setOnboardingStatus(status);
+}
+
+export async function ensureDesktopOnboardingStatus(): Promise<string> {
+  const status = await readStatus();
   if (status === DESKTOP_ONBOARDING_COMPLETE_VALUE) return status;
-  await invoke("set_desktop_onboarding_status", {
-    status: DESKTOP_ONBOARDING_PENDING_VALUE,
-  });
+  await writeStatus(DESKTOP_ONBOARDING_PENDING_VALUE);
   return DESKTOP_ONBOARDING_PENDING_VALUE;
 }
 
-export async function markDesktopOnboardingComplete(
-  invoke: InvokeDesktop = invokeDesktop,
-): Promise<void> {
-  await invoke("set_desktop_onboarding_status", {
-    status: DESKTOP_ONBOARDING_COMPLETE_VALUE,
-  });
+export async function markDesktopOnboardingComplete(): Promise<void> {
+  await writeStatus(DESKTOP_ONBOARDING_COMPLETE_VALUE);
 }
 
 export async function completeDesktopOnboarding({
   desktopRuntime,
   previewRequested,
   showApp,
-  invoke = invokeDesktop,
 }: {
   desktopRuntime: boolean;
   previewRequested: boolean;
   showApp: () => void;
-  invoke?: InvokeDesktop;
 }): Promise<void> {
   if (desktopRuntime && !previewRequested) {
-    await markDesktopOnboardingComplete(invoke);
+    await markDesktopOnboardingComplete();
   }
   showApp();
 }

@@ -642,6 +642,38 @@ export async function setSkillGroups(skillId: string, groupIds: string[]) {
   });
 }
 
+export async function createSkill(data: {
+  id: string;
+  name: string;
+  description?: string;
+  content?: string;
+  category?: string;
+  priority?: number;
+  tags?: string[];
+  enabled?: boolean;
+  version?: string;
+  author?: string;
+}) {
+  return request<{ success: boolean }>("/skills", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export interface SkillImportResult {
+  imported: string[];
+  skipped: string[];
+  conflicts: string[];
+  errors: string[];
+}
+
+export async function importSkills(filename: string, body: ArrayBuffer) {
+  return request<{ success: boolean } & SkillImportResult>(
+    `/skills/import?filename=${encodeURIComponent(filename)}`,
+    { method: "POST", body },
+  );
+}
+
 export async function fetchSkillsInGroup(groupId: string) {
   return request<{ skill_ids: string[] }>(`/skills/groups/${groupId}/skills`);
 }

@@ -1,13 +1,23 @@
 export const DESKTOP_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const DESKTOP_UPDATE_LAST_CHECK_KEY = "determinflow.desktopUpdate.lastCheck";
 
-interface TauriRuntimeScope {
-  __TAURI_INTERNALS__?: unknown;
+interface DesktopBridgeScope {
+  desktopBridge?: { isDesktop?: boolean };
 }
 
+/**
+ * 桌面运行检测：
+ * - Electron 壳：preload 经 contextBridge 注入 window.desktopBridge.isDesktop
+ * - 旧 Tauri 壳：__TAURI_INTERNALS__（远程 URL 下可能缺失，仅兼容保留）
+ * - 兜底：UA 含 Electron
+ */
 export function isDesktopRuntime(scope: unknown = globalThis): boolean {
   if (!scope || typeof scope !== "object") return false;
-  return "__TAURI_INTERNALS__" in (scope as TauriRuntimeScope);
+  const w = scope as DesktopBridgeScope & { __TAURI_INTERNALS__?: unknown };
+  if (w.desktopBridge?.isDesktop) return true;
+  if ("__TAURI_INTERNALS__" in w) return true;
+  const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+  return /Electron/.test(ua);
 }
 
 export function shouldAutoCheckForUpdate(

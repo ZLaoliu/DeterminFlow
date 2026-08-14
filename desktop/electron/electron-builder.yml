@@ -1,0 +1,42 @@
+# electron-builder 配置（Tauri 壳替代品）
+# 数据目录保持 %LOCALAPPDATA%\io.determinflow.desktop（由 main.js 控制，与安装无关）
+
+appId: io.determinflow.desktop
+productName: DeterminFlow
+directories:
+  output: release
+  buildResources: ../src-tauri/icons
+
+files:
+  - electron/**
+  - ui/**
+  - package.json
+
+# 后端由 extraResources 带入（与 Tauri bundle.resources 一致）
+extraResources:
+  - from: ../runtime/backend
+    to: runtime/backend
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: ../src-tauri/icons/icon.ico
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  installerLanguages:
+    - zh_CN
+    - en_US
+  language: 2052
+
+publish:
+  - provider: github
+    owner: alikon-art
+    repo: DeterminFlow

@@ -334,40 +334,46 @@ export default function ConversationComposer({
     setAttachmentError(null);
   }, [createFileToken, refreshContentState]);
 
+  // 桌面端文件拖入：HTML5 DnD（替代 Tauri onDragDropEvent）。
+  // 浏览器/WebView2 通用；Electron 下经 bridge.getPathForFile 取绝对路径。
   useEffect(() => {
     if (!isDesktopRuntime()) return undefined;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
+    const editor = editorRef.current;
+    if (!editor) return;
 
-    void import("@tauri-apps/api/webview")
-      .then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent((event) => {
-        const editor = editorRef.current;
-        if (!editor || !editableRef.current) return;
-        if (event.payload.type === "leave") {
-          setDragActive(false);
-          return;
-        }
-        const scale = window.devicePixelRatio || 1;
-        const x = event.payload.position.x / scale;
-        const y = event.payload.position.y / scale;
-        const inside = pointInside(editor, x, y);
-        setDragActive(inside);
-        if (event.payload.type === "drop") {
-          setDragActive(false);
-          if (inside) insertNativePaths(event.payload.paths, x, y);
-        }
-      }))
-      .then((cleanup) => {
-        if (disposed) cleanup();
-        else unlisten = cleanup;
-      })
-      .catch(() => {
-        if (!disposed) setAttachmentError("桌面文件拖入暂不可用");
-      });
+    const onDragOver = (e: globalThis.DragEvent) => {
+      e.preventDefault();
+      const scale = window.devicePixelRatio || 1;
+      setDragActive(pointInside(editor, e.clientX / scale, e.clientY / scale));
+    };
+    const onDragLeave = (e: globalThis.DragEvent) => {
+      const related = e.relatedTarget as Node | null;
+      if (!related || !editor.contains(related)) setDragActive(false);
+    };
+    const onDrop = (e: globalThis.DragEvent) => {
+      e.preventDefault();
+      setDragActive(false);
+      if (!editableRef.current) return;
+      const scale = window.devicePixelRatio || 1;
+      const x = e.clientX / scale;
+      const y = e.clientY / scale;
+      if (!pointInside(editor, x, y)) return;
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (files.length === 0) return;
+      const bridge = (window as unknown as {
+        desktopBridge?: { getPathForFile?: (f: File) => string | null };
+      }).desktopBridge;
+      const paths = files.map((f) => bridge?.getPathForFile?.(f) || f.name);
+      insertNativePaths(paths, x, y);
+    };
 
+    editor.addEventListener("dragover", onDragOver);
+    editor.addEventListener("dragleave", onDragLeave);
+    editor.addEventListener("drop", onDrop);
     return () => {
-      disposed = true;
-      unlisten?.();
+      editor.removeEventListener("dragover", onDragOver);
+      editor.removeEventListener("dragleave", onDragLeave);
+      editor.removeEventListener("drop", onDrop);
     };
   }, [insertNativePaths]);
 

@@ -6,8 +6,12 @@ Skill 管理器 - 支持渐进式披露（Progressive Disclosure）
 2. Activation（激活）：任务匹配时读取完整 SKILL.md（< 5000 tokens）
 3. Execution（执行）：按需加载 scripts/references/assets 文件
 """
+import io
 import logging
+import shutil
+import tarfile
 import threading
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -531,6 +535,134 @@ class SkillManager:
         except Exception as e:
             logger.error(f"from_raw_content 解析失败: {e}")
             return None
+
+    # 导入体积上限（100MB，防御异常包）
+    IMPORT_MAX_BYTES = 100 * 1024 * 1024
+
+    def import_skill_archive(self, raw: bytes, filename: str = "") -> dict:
+        """从外部打包格式导入 skill（对齐 Anthropic Agent Skills 开放标准）。
+
+        支持市面上常见的 skill 分发格式：
+        - .zip：单个 skill 目录（含 SKILL.md）或包含多个 skill 的压缩包
+        - .tar.gz / .tgz：同上
+        - 其他：按单个 SKILL.md 文本处理（用户直接提供文本）
+
+        目录结构约定：<skill-name>/SKILL.md（必需）+ scripts/ references/ assets/
+        （可选），与 loader 的 _load_skill_dir 一致。skill id = frontmatter.name。
+        """
+        if len(raw) > self.IMPORT_MAX_BYTES:
+            return self._import_result(
+                [], [], [], f"文件过大（>{self.IMPORT_MAX_BYTES // 1024 // 1024}MB）",
+            )
+
+        import tempfile
+
+        result = {
+            "imported": [],
+            "skipped": [],
+            "conflicts": [],
+            "errors": [],
+        }
+        try:
+            with tempfile.TemporaryDirectory(prefix="skill-import-") as tmp:
+                tmp_root = Path(tmp)
+                lower = (filename or "").lower()
+                if lower.endswith(".zip"):
+                    self._extract_zip(raw, tmp_root)
+                elif lower.endswith((".tar.gz", ".tgz")):
+                    self._extract_tar(raw, tmp_root)
+                else:
+                    (tmp_root / "SKILL.md").write_bytes(raw)
+
+                candidates = [
+                    skill_md.parent for skill_md in tmp_root.rglob("SKILL.md")
+                ]
+                if not candidates:
+                    return self._import_result(
+                        [], [], [], "未找到 SKILL.md（不符合 Agent Skills 标准）",
+                    )
+                for skill_dir in candidates:
+                    self._import_one_skill_dir(skill_dir, result)
+        except (zipfile.BadZipFile, tarfile.TarError) as exc:
+            return self._import_result([], [], [], f"解压失败: {exc}")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("导入 skill 失败")
+            return self._import_result([], [], [], f"导入失败: {exc}")
+
+        self.reload()
+        logger.info(
+            "skill 导入完成: imported=%d skipped=%d conflicts=%d errors=%d",
+            len(result["imported"]), len(result["skipped"]),
+            len(result["conflicts"]), len(result["errors"]),
+        )
+        return result
+
+    @staticmethod
+    def _import_result(
+        imported: list[str], skipped: list[str],
+        conflicts: list[str], errors: list[str],
+    ) -> dict:
+        return {
+            "imported": imported,
+            "skipped": skipped,
+            "conflicts": conflicts,
+            "errors": errors,
+        }
+
+    def _import_one_skill_dir(self, skill_dir: Path, result: dict) -> None:
+        """校验并复制单个 skill 目录到 skills_dir。"""
+        skill_md = skill_dir / "SKILL.md"
+        try:
+            frontmatter, _body = SkillLoader._parse_skill_md(
+                skill_md.read_text(encoding="utf-8"),
+            )
+        except Exception as exc:  # noqa: BLE001
+            result["errors"].append(f"{skill_dir.name}: 解析失败 {exc}")
+            return
+        name = str(frontmatter.get("name", "")).strip()
+        description = str(frontmatter.get("description", "")).strip()
+        if not name or not description:
+            result["skipped"].append(f"{skill_dir.name}: 缺少 name/description 字段")
+            return
+        if not self.loader._validate_name(name):
+            result["skipped"].append(f"{name}: name 格式不符合规范")
+            return
+
+        target = self.skills_dir / name
+        if target.exists():
+            result["conflicts"].append(name)
+            return
+        try:
+            shutil.copytree(
+                skill_dir, target,
+                ignore=shutil.ignore_patterns(
+                    "__MACOSX", ".DS_Store", "__pycache__",
+                ),
+            )
+            result["imported"].append(name)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("复制 skill 目录失败: %s", skill_dir)
+            result["errors"].append(f"{name}: 复制失败 {exc}")
+
+    @staticmethod
+    def _extract_zip(raw: bytes, target: Path) -> None:
+        """解压 zip 到 target，防路径穿越（zip-slip）。"""
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            for member in zf.namelist():
+                dest = (target / member).resolve()
+                if not dest.is_relative_to(target.resolve()):
+                    raise zipfile.BadZipFile(f"非法路径: {member}")
+            zf.extractall(target)
+
+    @staticmethod
+    def _extract_tar(raw: bytes, target: Path) -> None:
+        """解压 tar.gz 到 target，防路径穿越。"""
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
+            for member in tf.getmembers():
+                dest = (target / member.name).resolve()
+                if not dest.is_relative_to(target.resolve()):
+                    raise tarfile.TarError(f"非法路径: {member.name}")
+            tf.extractall(target)
 
     def create_skill(self, skill_data: dict) -> Skill:
         """创建新 skill"""

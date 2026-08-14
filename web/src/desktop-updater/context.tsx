@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
 
 import {
   DESKTOP_UPDATE_LAST_CHECK_KEY,
-  calculateDownloadProgress,
   describeUpdateError,
-  downloadUpdateWithFallback,
   isDesktopRuntime,
   shouldAutoCheckForUpdate,
 } from "../lib/desktop-update";
@@ -16,14 +13,30 @@ import {
   type DesktopUpdatePhase,
 } from "./context-value";
 
-interface UpdateMetadata {
-  rid: number;
-  fallbackRid?: number;
-  currentVersion: string;
-  version: string;
-  date?: string;
-  body?: string;
-  rawJson: Record<string, unknown>;
+/**
+ * 桌面桥（preload contextBridge 注入）。更新流程：
+ * checkForUpdates() 触发主进程检查，结果经 onUpdateStatus 事件回调；
+ * downloadUpdate() 下载（进度经 onUpdateProgress），installUpdate() 安装重启。
+ */
+interface DesktopBridge {
+  isDesktop: boolean;
+  getAppVersion: () => Promise<string>;
+  checkForUpdates: () => Promise<unknown>;
+  downloadUpdate: () => Promise<unknown>;
+  installUpdate: () => Promise<unknown>;
+  onUpdateStatus: (cb: (s: {
+    phase: string;
+    version?: string;
+    date?: string;
+    body?: unknown;
+    message?: string;
+  }) => void) => () => void;
+  onUpdateProgress: (cb: (p: { percent?: number }) => void) => () => void;
+}
+
+function bridge(): DesktopBridge | null {
+  const w = window as unknown as { desktopBridge?: DesktopBridge };
+  return w.desktopBridge ?? null;
 }
 
 function readLastCheck(): string | null {
@@ -50,18 +63,43 @@ export function DesktopUpdateProvider({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
-  const updateResource = useRef<Update | null>(null);
-  const fallbackUpdateResource = useRef<Update | null>(null);
   const checkInFlight = useRef(false);
+  const unsubscribers = useRef<Array<() => void>>([]);
 
-  const releaseUpdateResources = useCallback(async () => {
-    const primary = updateResource.current;
-    const fallback = fallbackUpdateResource.current;
-    updateResource.current = null;
-    fallbackUpdateResource.current = null;
-    if (primary) await primary.close().catch(() => undefined);
-    if (fallback) await fallback.close().catch(() => undefined);
-  }, []);
+  // 订阅主进程更新事件（一次性注册，桥是常驻的）
+  useEffect(() => {
+    if (!enabled) return;
+    const b = bridge();
+    if (!b) return;
+    const unsubStatus = b.onUpdateStatus((s) => {
+      if (s.phase === "available") {
+        setUpdate({
+          version: s.version ?? "",
+          date: s.date,
+          body: typeof s.body === "string" ? s.body : undefined,
+        });
+        setNoticeDismissed(false);
+        setPhase("available");
+      } else if (s.phase === "up-to-date") {
+        setUpdate(null);
+        setPhase("up-to-date");
+      } else if (s.phase === "downloaded") {
+        setProgress(100);
+        setPhase("installing");
+      } else if (s.phase === "error") {
+        setPhase("error");
+        setError(describeUpdateError(new Error(s.message || "更新失败")));
+      }
+    });
+    const unsubProgress = b.onUpdateProgress((p) => {
+      if (p.percent !== undefined) setProgress(Math.round(p.percent));
+    });
+    unsubscribers.current = [unsubStatus, unsubProgress];
+    return () => {
+      unsubscribers.current.forEach((unsub) => unsub());
+      unsubscribers.current = [];
+    };
+  }, [enabled]);
 
   const performCheck = useCallback(async (silent: boolean) => {
     if (!enabled || checkInFlight.current) return;
@@ -71,42 +109,11 @@ export function DesktopUpdateProvider({ children }: { children: ReactNode }) {
     setProgress(null);
 
     try {
-      const [{ getVersion }, { Update, check }, { invoke }] = await Promise.all([
-        import("@tauri-apps/api/app"),
-        import("@tauri-apps/plugin-updater"),
-        import("@tauri-apps/api/core"),
-      ]);
-      const installedVersion = await getVersion();
-      setCurrentVersion(installedVersion);
-      let availableUpdate: Update | null;
-      let fallbackUpdate: Update | null = null;
-      try {
-        const metadata = await invoke<UpdateMetadata | null>("check_update_sources");
-        availableUpdate = metadata ? new Update(metadata) : null;
-        if (metadata?.fallbackRid !== undefined) {
-          fallbackUpdate = new Update({ ...metadata, rid: metadata.fallbackRid });
-        }
-      } catch {
-        availableUpdate = await check({ timeout: 15_000 });
-      }
+      const b = bridge();
+      if (!b) throw new Error("桌面桥不可用");
+      setCurrentVersion(await b.getAppVersion());
+      await b.checkForUpdates();
       rememberSuccessfulCheck();
-      await releaseUpdateResources();
-
-      if (!availableUpdate) {
-        setUpdate(null);
-        setPhase("up-to-date");
-        return;
-      }
-
-      updateResource.current = availableUpdate;
-      fallbackUpdateResource.current = fallbackUpdate;
-      setUpdate({
-        version: availableUpdate.version,
-        date: availableUpdate.date,
-        body: availableUpdate.body,
-      });
-      setNoticeDismissed(false);
-      setPhase("available");
     } catch (caught) {
       if (silent) {
         setPhase("idle");
@@ -118,7 +125,7 @@ export function DesktopUpdateProvider({ children }: { children: ReactNode }) {
     } finally {
       checkInFlight.current = false;
     }
-  }, [enabled, releaseUpdateResources]);
+  }, [enabled]);
 
   const checkForUpdates = useCallback(
     () => performCheck(false),
@@ -126,56 +133,18 @@ export function DesktopUpdateProvider({ children }: { children: ReactNode }) {
   );
 
   const installUpdate = useCallback(async () => {
-    const resource = updateResource.current;
-    const fallback = fallbackUpdateResource.current;
-    if (!enabled || !resource) return;
+    if (!enabled) return;
+    const b = bridge();
+    if (!b) return;
 
     setPhase("downloading");
     setProgress(0);
     setError(null);
-    let downloadedBytes = 0;
-    let totalBytes: number | undefined;
-
-    const onDownloadEvent = (event: DownloadEvent) => {
-      if (event.event === "Started") {
-        totalBytes = event.data.contentLength;
-        setProgress(totalBytes ? 0 : null);
-      } else if (event.event === "Progress") {
-        downloadedBytes += event.data.chunkLength;
-        setProgress(calculateDownloadProgress(downloadedBytes, totalBytes));
-      } else {
-        setProgress(100);
-        setPhase("installing");
-      }
-    };
 
     try {
-      const downloadedResource = await downloadUpdateWithFallback(
-        resource,
-        fallback,
-        async (candidate, attempt) => {
-          if (attempt === "fallback") {
-            downloadedBytes = 0;
-            totalBytes = undefined;
-            setPhase("downloading");
-            setProgress(0);
-          }
-          await candidate.download(onDownloadEvent, { timeout: 10 * 60 * 1000 });
-        },
-      );
-      if (downloadedResource === fallback) {
-        await resource.close().catch(() => undefined);
-        updateResource.current = downloadedResource;
-        fallbackUpdateResource.current = null;
-      } else if (fallback) {
-        await fallback.close().catch(() => undefined);
-        fallbackUpdateResource.current = null;
-      }
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("prepare_for_update");
-      await downloadedResource.install();
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
+      await b.downloadUpdate();
+      // 下载完成（update-downloaded → status downloaded → phase installing）
+      await b.installUpdate();
     } catch (caught) {
       setPhase("available");
       setProgress(null);
@@ -189,16 +158,11 @@ export function DesktopUpdateProvider({ children }: { children: ReactNode }) {
       void performCheck(true);
       return;
     }
-
-    void import("@tauri-apps/api/app")
-      .then(({ getVersion }) => getVersion())
+    void bridge()
+      ?.getAppVersion()
       .then(setCurrentVersion)
       .catch(() => undefined);
   }, [enabled, performCheck]);
-
-  useEffect(() => () => {
-    void releaseUpdateResources();
-  }, [releaseUpdateResources]);
 
   const value = useMemo<DesktopUpdateContextValue>(() => ({
     enabled,

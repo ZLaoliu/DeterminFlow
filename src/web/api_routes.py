@@ -1374,6 +1374,26 @@ async def create_skill(body: CreateSkillRequest, request: Request):
     return {"success": True, "skill": skill.to_dict()}
 
 
+@router.post("/skills/import")
+async def import_skills(request: Request, filename: str = ""):
+    """从外部打包导入 skill（Agent Skills 开放标准）。
+
+    body 为文件原始字节；filename 扩展名决定解压方式：
+    .zip / .tar.gz / .tgz 解压扫描，其他按单个 SKILL.md 文本处理。
+    返回 imported / skipped / conflicts / errors 四类结果。
+    """
+    sm = _get_skill_manager(request)
+    if not sm:
+        raise HTTPException(status_code=500, detail="Skill 管理器未初始化")
+
+    raw = await request.body()
+    if not raw:
+        raise HTTPException(status_code=400, detail="请求体为空")
+
+    result = sm.import_skill_archive(raw, filename=filename)
+    return {"success": True, **result}
+
+
 class UpdateSkillRequest(BaseModel):
     name: str | None = None
     description: str | None = None
