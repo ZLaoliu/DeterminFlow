@@ -3,9 +3,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { BookOpen, Code, Search, MessageSquare, Brain, Workflow, GraduationCap, RefreshCw, Eye, Power, PowerOff, Edit2, Check, X, Layers, Trash2, Loader2, AlertCircle, Zap, Snowflake } from 'lucide-react';
+import { BookOpen, Code, Search, MessageSquare, Brain, Workflow, GraduationCap, RefreshCw, Eye, Power, PowerOff, Edit2, Check, X, Layers, Trash2, Loader2, AlertCircle, Zap, Snowflake, Plus } from 'lucide-react';
 import { SkillGroup } from '../types';
-import { fetchSkillGroups, createSkillGroup, updateSkillGroup, deleteSkillGroup, setSkillGroups } from '../lib/api';
+import { fetchSkillGroups, createSkillGroup, updateSkillGroup, deleteSkillGroup, setSkillGroups, createSkill, importSkills, deleteSkill, SkillImportResult } from '../lib/api';
 import { useToast } from '@/components/ui/use-toast';
 
 interface Skill {
@@ -50,6 +50,18 @@ export default function SkillsPage() {
   const [showGroupDialog, setShowGroupDialog] = useState(false);
   const [editingGroup, setEditingGroup] = useState<SkillGroup | null>(null);
   const [groupForm, setGroupForm] = useState({ id: '', name: '', description: '' });
+
+  // 创建 skill 状态
+  const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    id: '', name: '', description: '', category: 'general', content: '',
+  });
+
+  // 导入 skill 状态
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importResult, setImportResult] = useState<SkillImportResult | null>(null);
 
   // skill 组分配编辑状态
   const [isEditingGroups, setIsEditingGroups] = useState(false);
@@ -189,6 +201,69 @@ export default function SkillsPage() {
     }
   };
 
+  const handleCreateSkill = async () => {
+    const id = createForm.id.trim();
+    const name = createForm.name.trim();
+    if (!id || !name) {
+      toast({ title: "缺少必填项", description: "技能 ID 和名称不能为空", variant: "destructive" });
+      return;
+    }
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) {
+      toast({ title: "ID 格式不正确", description: "ID 只能包含小写字母、数字和连字符，且以字母或数字开头", variant: "destructive" });
+      return;
+    }
+    setIsCreating(true);
+    try {
+      await createSkill({
+        id,
+        name,
+        description: createForm.description.trim(),
+        category: createForm.category,
+        content: createForm.content,
+      });
+      toast({ title: "技能已创建", description: `已创建技能 "${name}"` });
+      setShowCreateDialog(false);
+      await Promise.all([loadSkills(), loadStats()]);
+    } catch (error) {
+      console.error('Failed to create skill:', error);
+      const message = error instanceof Error ? error.message : '未知错误';
+      toast({
+        title: "创建失败",
+        description: message.includes('400') ? 'ID 可能已存在或格式不被接受' : '无法创建技能，请重试',
+        variant: "destructive",
+      });
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  const handleImportFile = async () => {
+    if (!importFile) {
+      toast({ title: "未选择文件", description: "请先选择要导入的 skill 文件", variant: "destructive" });
+      return;
+    }
+    setIsImporting(true);
+    setImportResult(null);
+    try {
+      const buf = await importFile.arrayBuffer();
+      const result = await importSkills(importFile.name, buf);
+      setImportResult(result);
+      const n = result.imported.length;
+      toast({
+        title: n > 0 ? `导入成功：${n} 个技能` : "未导入任何技能",
+        description: n > 0 ? `已导入：${result.imported.join('、')}` : '请查看导入详情',
+        variant: n > 0 ? 'default' : 'destructive',
+      });
+      setImportFile(null);
+      await Promise.all([loadSkills(), loadStats()]);
+    } catch (error) {
+      console.error('Failed to import skill:', error);
+      toast({ title: "导入失败", description: "文件无法解析，请确认是 SKILL.md 或 .zip/.tar.gz 压缩包", variant: "destructive" });
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
   const handleDeleteGroup = async (groupId: string) => {
     const groupName = groups.find(g => g.id === groupId)?.name || groupId;
     setConfirmDialog({
@@ -203,6 +278,27 @@ export default function SkillsPage() {
         } catch (error) {
           console.error('Failed to delete group:', error);
           toast({ title: "删除失败", description: "无法删除组，请重试", variant: "destructive" });
+        }
+        setConfirmDialog(prev => ({ ...prev, open: false }));
+      },
+    });
+  };
+
+  const handleDeleteSkill = async (skillId: string) => {
+    const skillName = selectedSkill?.name || skillId;
+    setConfirmDialog({
+      open: true,
+      title: '删除技能',
+      message: `确定删除技能 "${skillName}" 吗？技能目录与相关配置将被删除，此操作不可恢复。`,
+      onConfirm: async () => {
+        try {
+          await deleteSkill(skillId);
+          setSelectedSkill(null);
+          await Promise.all([loadSkills(), loadStats()]);
+          toast({ title: "技能已删除", description: `已删除 "${skillName}"` });
+        } catch (error) {
+          console.error('Failed to delete skill:', error);
+          toast({ title: "删除失败", description: "无法删除技能，请重试", variant: "destructive" });
         }
         setConfirmDialog(prev => ({ ...prev, open: false }));
       },
@@ -289,13 +385,16 @@ export default function SkillsPage() {
   }
 
   return (
-    <div className="container mx-auto p-6 space-y-6" role="main" aria-label="技能管理页面">
+    <div className="container mx-auto p-6 space-y-6 h-[calc(100dvh-3.5rem)] overflow-y-auto" role="main" aria-label="技能管理页面">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Skills 管理</h1>
           <p className="text-muted-foreground">管理可复用的知识和行为模块</p>
         </div>
         <div className="flex items-center gap-2">
+          <Button type="button" onClick={() => { setCreateForm({ id: '', name: '', description: '', category: 'general', content: '' }); setShowCreateDialog(true); }} aria-label="添加技能" className="focus-visible:ring-2 focus-visible:ring-primary/50">
+            <Plus className="w-4 h-4 mr-2" aria-hidden="true" />添加技能
+          </Button>
           <Button type="button" variant="outline" onClick={() => { setShowGroupDialog(true); openCreateGroup(); }} aria-label="管理技能组" className="focus-visible:ring-2 focus-visible:ring-primary/50">
             <Layers className="w-4 h-4 mr-2" aria-hidden="true" />管理组
           </Button>
@@ -375,6 +474,9 @@ export default function SkillsPage() {
                     </Button>
                     <Button type="button" variant="outline" size="sm" onClick={() => toggleSkill(selectedSkill.id, !selectedSkill.enabled)} aria-label={selectedSkill.enabled ? '禁用技能' : '启用技能'} className="focus-visible:ring-2 focus-visible:ring-primary/50">
                       {selectedSkill.enabled ? <><PowerOff className="w-4 h-4 mr-2" aria-hidden="true" />禁用</> : <><Power className="w-4 h-4 mr-2" aria-hidden="true" />启用</>}
+                    </Button>
+                    <Button type="button" variant="destructive" size="sm" onClick={() => handleDeleteSkill(selectedSkill.id)} aria-label="删除技能" className="focus-visible:ring-2 focus-visible:ring-primary/50">
+                      <Trash2 className="w-4 h-4 mr-2" aria-hidden="true" />删除
                     </Button>
                   </div>
                 </div>
@@ -552,6 +654,126 @@ export default function SkillsPage() {
                     {editingGroup ? '保存修改' : '创建'}
                   </Button>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 添加技能对话框 */}
+      {showCreateDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={() => setShowCreateDialog(false)}>
+          <div className="bg-slate-800 border border-border/50 rounded-xl p-6 w-[560px] max-h-[85vh] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="create-skill-dialog-title" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h2 id="create-skill-dialog-title" className="text-lg font-semibold text-slate-200">添加技能</h2>
+              <button type="button" onClick={() => setShowCreateDialog(false)} className="p-1 text-muted-foreground hover:text-foreground cursor-pointer" aria-label="关闭">
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="skill-id" className="text-xs text-muted-foreground block mb-1">技能 ID <span className="text-red-400">*</span></label>
+                <input
+                  id="skill-id"
+                  value={createForm.id}
+                  onChange={e => setCreateForm(p => ({ ...p, id: e.target.value }))}
+                  placeholder="my-skill-id（小写字母/数字/连字符）"
+                  className="w-full bg-slate-800/60 border border-border/50 rounded-md px-2.5 py-1.5 text-xs text-slate-300 outline-none focus:border-indigo-500/50 min-h-[44px]"
+                />
+              </div>
+              <div>
+                <label htmlFor="skill-name" className="text-xs text-muted-foreground block mb-1">名称 <span className="text-red-400">*</span></label>
+                <input
+                  id="skill-name"
+                  value={createForm.name}
+                  onChange={e => setCreateForm(p => ({ ...p, name: e.target.value }))}
+                  placeholder="技能显示名称"
+                  className="w-full bg-slate-800/60 border border-border/50 rounded-md px-2.5 py-1.5 text-xs text-slate-300 outline-none focus:border-indigo-500/50 min-h-[44px]"
+                />
+              </div>
+              <div>
+                <label htmlFor="skill-description" className="text-xs text-muted-foreground block mb-1">描述</label>
+                <input
+                  id="skill-description"
+                  value={createForm.description}
+                  onChange={e => setCreateForm(p => ({ ...p, description: e.target.value }))}
+                  placeholder="这个技能做什么（可选）"
+                  className="w-full bg-slate-800/60 border border-border/50 rounded-md px-2.5 py-1.5 text-xs text-slate-300 outline-none focus:border-indigo-500/50 min-h-[44px]"
+                />
+              </div>
+              <div>
+                <label htmlFor="skill-category" className="text-xs text-muted-foreground block mb-1">分类</label>
+                <select
+                  id="skill-category"
+                  value={createForm.category}
+                  onChange={e => setCreateForm(p => ({ ...p, category: e.target.value }))}
+                  className="w-full bg-slate-800/60 border border-border/50 rounded-md px-2.5 py-1.5 text-xs text-slate-300 outline-none focus:border-indigo-500/50 min-h-[44px]"
+                >
+                  <option value="general">通用技能</option>
+                  <option value="coding">编码相关</option>
+                  <option value="research">研究分析</option>
+                  <option value="communication">沟通协作</option>
+                  <option value="memory">记忆管理</option>
+                  <option value="workflow">工作流程</option>
+                  <option value="domain">领域知识</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="skill-content" className="text-xs text-muted-foreground block mb-1">内容（SKILL.md）</label>
+                <textarea
+                  id="skill-content"
+                  value={createForm.content}
+                  onChange={e => setCreateForm(p => ({ ...p, content: e.target.value }))}
+                  placeholder={'---\nname: 技能名\ndescription: 技能描述\n---\n\n技能正文……'}
+                  rows={8}
+                  className="w-full bg-slate-800/60 border border-border/50 rounded-md px-2.5 py-1.5 text-xs text-slate-300 outline-none focus:border-indigo-500/50 font-mono"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowCreateDialog(false)} className="focus-visible:ring-2 focus-visible:ring-primary/50">取消</Button>
+                <Button type="button" size="sm" onClick={handleCreateSkill} disabled={isCreating || !createForm.id.trim() || !createForm.name.trim()} className="focus-visible:ring-2 focus-visible:ring-primary/50">
+                  {isCreating ? <><Loader2 className="w-3 h-3 mr-1 animate-spin motion-reduce:animate-none" aria-hidden="true" />创建中</> : '创建'}
+                </Button>
+              </div>
+
+              {/* 从文件导入 */}
+              <div className="border-t border-border/30 pt-4 mt-2">
+                <h3 className="text-sm font-medium text-slate-300 mb-1">或从文件导入</h3>
+                <p className="text-xs text-muted-foreground mb-3">
+                  支持 SKILL.md 单文件、.zip / .tar.gz 压缩包（Agent Skills 标准：目录内含 SKILL.md，可带 scripts / references / assets）
+                </p>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="skill-import-file"
+                    type="file"
+                    accept=".zip,.tar.gz,.tgz,.md,.markdown,.txt"
+                    onChange={e => { setImportFile(e.target.files?.[0] || null); setImportResult(null); }}
+                    className="flex-1 text-xs text-slate-400 file:mr-2 file:rounded-md file:border-0 file:bg-slate-700/60 file:px-2.5 file:py-1.5 file:text-xs file:text-slate-200 file:cursor-pointer min-h-[44px] cursor-pointer"
+                  />
+                  <Button type="button" size="sm" onClick={handleImportFile} disabled={isImporting || !importFile} className="focus-visible:ring-2 focus-visible:ring-primary/50">
+                    {isImporting ? <><Loader2 className="w-3 h-3 mr-1 animate-spin motion-reduce:animate-none" aria-hidden="true" />导入中</> : '导入'}
+                  </Button>
+                </div>
+                {importResult && (
+                  <div className="mt-3 text-xs space-y-1" role="status" aria-label="导入结果">
+                    {importResult.imported.length > 0 && (
+                      <p className="text-emerald-400">✓ 已导入：{importResult.imported.join('、')}</p>
+                    )}
+                    {importResult.conflicts.length > 0 && (
+                      <p className="text-amber-400">⚠ 已存在跳过：{importResult.conflicts.join('、')}</p>
+                    )}
+                    {importResult.skipped.length > 0 && (
+                      <p className="text-slate-400">跳过：{importResult.skipped.join('、')}</p>
+                    )}
+                    {importResult.errors.length > 0 && (
+                      <p className="text-red-400">错误：{importResult.errors.join('；')}</p>
+                    )}
+                    {importResult.imported.length === 0 && importResult.conflicts.length === 0 && importResult.skipped.length === 0 && importResult.errors.length === 0 && (
+                      <p className="text-slate-400">未找到可导入的 SKILL.md</p>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
