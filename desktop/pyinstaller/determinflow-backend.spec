@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules, copy_metadata
 
 
 project_root = Path(SPECPATH).parents[1]
@@ -51,11 +51,15 @@ hiddenimports += collect_submodules(
 )
 hiddenimports += collect_submodules("uvicorn")
 hiddenimports += collect_submodules("watchdog.observers")
+# MCP's Windows stdio transport imports these conditionally; PyInstaller cannot
+# see them from the platform branch, so include the installed pywin32 modules.
+hiddenimports += ["pywintypes", "win32api", "win32con", "win32job"]
+binaries = collect_dynamic_libs("win32")
 
 a = Analysis(
     [str(project_root / "desktop" / "python" / "entrypoint.py")],
     pathex=[str(project_root)],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

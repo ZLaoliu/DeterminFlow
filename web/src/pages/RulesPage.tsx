@@ -294,7 +294,7 @@ export default function RulesPage() {
   }
 
   return (
-    <div className="container mx-auto p-6 space-y-6">
+    <div className="container mx-auto p-6 space-y-6 h-[calc(100dvh-3.5rem)] overflow-y-auto">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Rules 管理</h1>

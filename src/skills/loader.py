@@ -257,6 +257,21 @@ class SkillLoader:
 
         return frontmatter, body
 
+    def _normalize_name(self, name: str) -> str:
+        """将任意名称规范化为合法 kebab-case（对齐 Agent Skills 标准）。
+
+        大写转小写、下划线/空格转连字符、去掉其他非法字符、合并连续连字符、
+        去掉首尾连字符、截断 64 字符。无法得到合法名称时返回空字符串。
+        """
+        if not name:
+            return ""
+        s = name.strip().lower()
+        s = re.sub(r"[\s_]+", "-", s)
+        s = re.sub(r"[^a-z0-9-]", "", s)
+        s = re.sub(r"-+", "-", s)
+        s = s.strip("-")
+        return s[:64]
+
     def _validate_name(self, name: str) -> bool:
         """验证 name 字段格式"""
         # 1-64 字符，只能包含小写字母、数字、连字符

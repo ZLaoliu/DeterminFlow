@@ -382,26 +382,16 @@ function WorkflowCanvasInner({ workflowId, taskId, readOnly, selectionMode, disa
     event.dataTransfer.dropEffect = "move";
   }, []);
 
-  const onDrop = useCallback(
-    (event: React.DragEvent) => {
-      event.preventDefault();
+  // 指针拖拽放置（HTML5 DnD 在 WebView2 下不可靠时的替代通道）：
+  // NodePalette 用 Pointer Events 跟踪拖拽，松手时派发 window 级事件。
+  const placeDroppedNode = useCallback(
+    (nodeType: string, clientX: number, clientY: number) => {
       if (isReadOnly || !reactFlowWrapper.current) return;
-
-      let nodeType = "";
-      for (const item of event.dataTransfer.types) {
-        if (item.startsWith("application/workflow-node:")) {
-          nodeType = item.replace("application/workflow-node:", "");
-          break;
-        }
-      }
-      if (!nodeType) {
-        nodeType = event.dataTransfer.getData("application/workflow-agent") || "agent";
-      }
 
       const bounds = reactFlowWrapper.current.getBoundingClientRect();
       const position = reactFlowInstance.screenToFlowPosition({
-        x: event.clientX - bounds.left,
-        y: event.clientY - bounds.top,
+        x: clientX - bounds.left,
+        y: clientY - bounds.top,
       });
       const snappedPosition = {
         x: Math.round(position.x / SNAP_GRID[0]) * SNAP_GRID[0],
@@ -434,6 +424,46 @@ function WorkflowCanvasInner({ workflowId, taskId, readOnly, selectionMode, disa
     },
     [reactFlowInstance, setNodes, isReadOnly, workflowId, notifyDirty],
   );
+
+  const onDrop = useCallback(
+    (event: React.DragEvent) => {
+      event.preventDefault();
+      if (isReadOnly || !reactFlowWrapper.current) return;
+
+      let nodeType = "";
+      for (const item of event.dataTransfer.types) {
+        if (item.startsWith("application/workflow-node:")) {
+          nodeType = item.replace("application/workflow-node:", "");
+          break;
+        }
+      }
+      // WebView2 兜底：自定义 MIME 在 drop 时可能不可读，回退到带标记的
+      // text/plain（NodePalette 写入 "__df_node__:<type>"）；外部拖入的
+      // 纯文本没有该标记，不会误创建节点。
+      if (!nodeType && event.dataTransfer.types.includes("text/plain")) {
+        const plain = event.dataTransfer.getData("text/plain");
+        const marker = "__df_node__:";
+        if (plain.startsWith(marker)) {
+          nodeType = plain.slice(marker.length);
+        }
+      }
+      if (!nodeType) {
+        nodeType = event.dataTransfer.getData("application/workflow-agent") || "agent";
+      }
+
+      placeDroppedNode(nodeType, event.clientX, event.clientY);
+    },
+    [placeDroppedNode, isReadOnly],
+  );
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ nodeType: string; clientX: number; clientY: number }>).detail;
+      if (detail?.nodeType) placeDroppedNode(detail.nodeType, detail.clientX, detail.clientY);
+    };
+    window.addEventListener("df-node-drop", handler);
+    return () => window.removeEventListener("df-node-drop", handler);
+  }, [placeDroppedNode]);
 
   // ---- Node delete guard ----
   const handleNodesDelete = useCallback(
@@ -658,7 +688,7 @@ function WorkflowCanvasInner({ workflowId, taskId, readOnly, selectionMode, disa
       {!isReadOnly && <NodePalette />}
 
       {/* Center: Canvas */}
-      <div className="flex-1 relative" ref={reactFlowWrapper}>
+      <div className="flex-1 relative" ref={reactFlowWrapper} data-df-canvas="true">
 
         {/* Variable Manager Toggle (edit mode only) */}
         {!isReadOnly && (

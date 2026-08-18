@@ -62,6 +62,28 @@ python desktop/scripts/verify_bundle.py
 (cd desktop/src-tauri && cargo test)
 ```
 
+## 本地开发版一键覆盖
+
+完成源码修改、前端构建和 backend 重建后，可双击仓库根目录的
+`install-local-update.cmd`，将 `desktop/runtime/backend` 覆盖到本机安装版并启动软件。
+
+脚本默认安装到 `E:\DeterminFlow\DeterminFlow`。安装前会检查软件是否已退出、构建产物
+是否过期，以及 backend 和内置 Web UI 是否完整；随后先复制到临时目录并校验 SHA-256，
+再备份旧 backend 并原子替换。安装失败时会自动恢复旧版本。脚本默认仅保留最近 5 个
+由它创建的 `backend.bak-local-*` 备份，不处理其他历史备份或用户数据。
+
+也可以从 PowerShell 自定义参数：
+
+```powershell
+.\desktop\scripts\install_local_backend.ps1 `
+  -InstallDir "D:\Apps\DeterminFlow" `
+  -KeepBackups 3 `
+  -Launch
+```
+
+如果明确需要安装比源码旧的构建产物，可额外传入 `-AllowStaleBuild`；正常开发流程不应使用。
+传入 `-ValidateOnly` 可以只检查构建和安装路径，不执行覆盖。
+
 GitHub 临时分支 `codex/desktop-tauri-poc` 会运行 `.github/workflows/desktop-windows.yml`，分别上传 14 天有效的 Core/Full 候选 Artifact，不创建 Tag 或 Release。`v*` Tag 则在两种安装包全部通过 Windows 安装、启动和卸载验证后，创建正式 GitHub Release。
 
 ## 桌面更新发布

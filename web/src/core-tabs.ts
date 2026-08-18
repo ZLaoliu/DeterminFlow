@@ -11,6 +11,7 @@ export const CORE_TAB_IDS = [
   "system-prompt",
   "settings",
   "extensions",
+  "books",
 ] as const;
 
 export type CoreTabId = (typeof CORE_TAB_IDS)[number];

@@ -798,13 +798,22 @@ export default function WorkflowPage() {
     // 子视图：编辑器
     if (subView === "editor" && selectedId) {
       return (
-        <div className="h-[calc(100dvh-3.5rem)] flex flex-col bg-slate-950">
-          {renderTabBar()}
-          <section aria-label={`编辑工作流: ${selectedWorkflowName || "未命名"}`} className="flex-1 flex flex-col min-h-0">
-            <WorkflowToolbar workflowId={selectedId} mode="editor" onBack={handleBack} onSave={handleSaveRequest} hasUnsaved={hasUnsaved} saving={saving} name={selectedWorkflowName} onRename={handleRename} />
-            <WorkflowCanvas workflowId={selectedId} onDirtyChange={setHasUnsaved} saveRequested={saveRequested} onSaveComplete={handleSaveComplete} onSaveError={handleSaveError} />
-          </section>
-        </div>
+        <>
+          <div className="h-[calc(100dvh-3.5rem)] flex flex-col bg-slate-950">
+            {renderTabBar()}
+            <section aria-label={`编辑工作流: ${selectedWorkflowName || "未命名"}`} className="flex-1 flex flex-col min-h-0">
+              <WorkflowToolbar workflowId={selectedId} mode="editor" onBack={handleBack} onSave={handleSaveRequest} hasUnsaved={hasUnsaved} saving={saving} name={selectedWorkflowName} onRename={handleRename} />
+              <WorkflowCanvas workflowId={selectedId} onDirtyChange={setHasUnsaved} saveRequested={saveRequested} onSaveComplete={handleSaveComplete} onSaveError={handleSaveError} />
+            </section>
+          </div>
+          {/* 返回确认弹窗：editor 分支必须渲染，否则确认弹窗不可见 */}
+          <WorkflowConfirmDialog
+            dialog={confirmDialog}
+            onClose={() => setConfirmDialog(null)}
+            confirmButtonRef={confirmBtnRef}
+            descriptionId="confirm-msg-editor"
+          />
+        </>
       );
     }
 

@@ -29,7 +29,14 @@ def build_backend(repo_root: Path, *, flavor: str = "core") -> Path:
 
     stage_defaults(repo_root, generated)
     if flavor == "full":
-        stage_official_plugins(repo_root, bundled_plugins)
+        try:
+            stage_official_plugins(repo_root, bundled_plugins)
+        except Exception as exc:  # noqa: BLE001
+            # 本机构建容错：官方插件目录网络拉取失败时复用上次缓存的快照
+            if (bundled_plugins / "release-plugins.json").exists():
+                print(f"⚠ 官方插件目录拉取失败（{exc}），使用已缓存快照")
+            else:
+                raise
     else:
         shutil.rmtree(bundled_plugins, ignore_errors=True)
     shutil.rmtree(backend_dir, ignore_errors=True)

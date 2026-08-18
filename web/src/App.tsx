@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo } from "react";
-import { MessageSquare, LayoutDashboard, GitBranch, Users, Layers, Settings, BookOpen, Wifi, WifiOff, FileText, Workflow, Clock, Boxes, Loader2, type LucideIcon } from "lucide-react";
+import { MessageSquare, LayoutDashboard, GitBranch, Users, Layers, Settings, BookOpen, Wifi, WifiOff, FileText, Workflow, Clock, Boxes, LibraryBig, Loader2, type LucideIcon } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToastProvider } from "@/components/ui/toast-provider";
 import { CORE_TAB_IDS, isCoreTabId, type CoreTabId } from "@/core-tabs";
@@ -27,6 +27,7 @@ const RulesPage = lazy(() => import("./pages/RulesPage"));
 const SystemPromptPage = lazy(() => import("./pages/SystemPromptPage"));
 const CronPage = lazy(() => import("./pages/CronPage"));
 const ExtensionsPage = lazy(() => import("./pages/ExtensionsPage"));
+const BookshelfPage = lazy(() => import("./pages/BookshelfPage"));
 
 /** Tab 配置：value + 图标 + 标签 + active 样式 */
 interface TabConfig {
@@ -49,6 +50,7 @@ const CORE_TAB_METADATA: Record<CoreTabId, Omit<TabConfig, "value">> = {
   "system-prompt": { icon: FileText, label: "系统提示词", activeClass: "data-[state=active]:bg-teal-500/20 data-[state=active]:text-teal-400" },
   settings: { icon: Settings, label: "配置", activeClass: "data-[state=active]:bg-indigo-500/20 data-[state=active]:text-indigo-400" },
   extensions: { icon: Boxes, label: "插件", activeClass: "data-[state=active]:bg-cyan-500/20 data-[state=active]:text-cyan-400" },
+  books: { icon: LibraryBig, label: "书籍管理", activeClass: "data-[state=active]:bg-indigo-500/20 data-[state=active]:text-indigo-300" },
 };
 
 const CORE_TAB_CONFIG: TabConfig[] = CORE_TAB_IDS.map((value) => ({
@@ -70,6 +72,7 @@ const CORE_PAGE_MAP: Record<CoreTabId, React.ComponentType> = {
   "system-prompt": SystemPromptPage,
   settings: SettingsPage,
   extensions: ExtensionsPage,
+  books: BookshelfPage,
 };
 
 function GlobalConnectionStatus() {
@@ -189,8 +192,9 @@ function App() {
               </div>
             </header>
 
-            {/* Main Content */}
-            <main className="min-h-0 flex-1 overflow-y-auto overscroll-none pt-14" role="main" aria-label="主内容区域">
+            {/* Main Content：overflow-hidden 防止被无高度约束页面撑出滚动条
+                导致滚轮把整个主页面滚上去（页面各自维护自身滚动容器） */}
+            <main className="min-h-0 flex-1 overflow-hidden overscroll-none pt-14" role="main" aria-label="主内容区域">
               <Suspense fallback={<PageLoadingFallback />}>
                 {CorePage ? <CorePage /> : ExtensionPage ? <ExtensionPage /> : null}
               </Suspense>
