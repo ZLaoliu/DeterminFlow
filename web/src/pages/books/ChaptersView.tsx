@@ -16,10 +16,18 @@ import {
   deleteChapter, createChapter, exportChapter,
 } from "@/lib/booksApi";
 import { PipelineRunner } from "./PipelineRunner";
+import { RevisionButton } from "./RevisionButton";
 
 interface Props {
   bookId: string;
   onRunningChange?: (running: boolean) => void;
+}
+
+const REVISION_PREVIEW_LIMIT = 12_000;
+
+function revisionPreview(content: string) {
+  if (content.length <= REVISION_PREVIEW_LIMIT) return content;
+  return `${content.slice(0, REVISION_PREVIEW_LIMIT)}\n\n（目标章节正文较长，此处仅附带前 ${REVISION_PREVIEW_LIMIT} 字作为定位摘要；完整正文由工作流从文件读取。）`;
 }
 
 export function ChaptersView({ bookId, onRunningChange }: Props) {
@@ -119,6 +127,28 @@ export function ChaptersView({ bookId, onRunningChange }: Props) {
         onDone={async () => { await load(); if (selectedId) await select(selectedId); }}
         onRunningChange={onRunningChange} hasData={chapters.length > 0}
       />
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        <PipelineRunner
+          bookId={bookId}
+          stage="polish"
+          stageLabel="章节润色"
+          placeholder="对最新章节进行去 AI 味和连载质量润色……"
+          onDone={async () => { await load(); if (selectedId) await select(selectedId); }}
+          onRunningChange={onRunningChange}
+          hasData={chapters.length > 0}
+          alwaysRunStage
+        />
+        <PipelineRunner
+          bookId={bookId}
+          stage="post_hoc"
+          stageLabel="章节后验"
+          placeholder="在正文定稿后进行事实核对、伏笔回收和状态更新；润色后需要重新执行……"
+          onDone={async () => { await load(); if (selectedId) await select(selectedId); }}
+          onRunningChange={onRunningChange}
+          hasData={chapters.length > 0}
+          alwaysRunStage
+        />
+      </div>
 
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -220,21 +250,71 @@ export function ChaptersView({ bookId, onRunningChange }: Props) {
               </div>
             ) : (
               <div className="space-y-4">
-                {detail.outline && (
-                  <div className="p-3 bg-muted rounded-lg text-sm">
-                    <div className="text-xs font-medium text-muted-foreground mb-1">章纲</div>
-                    {detail.outline}
+                <Card className="cursor-pointer transition-colors hover:border-primary/50" onClick={startEdit} role="button" aria-label="编辑章纲">
+                  <div className="p-3 text-sm">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="text-xs font-medium text-primary">章纲</div>
+                      <RevisionButton
+                        bookId={bookId}
+                        stage="chapters"
+                        onDone={async () => { await select(detail.id); await load(); }}
+                        onRunningChange={onRunningChange}
+                        target={{
+                          source_id: detail.id,
+                          logical_role: "chapter_outline",
+                          section_path: [String(detail.number), "章纲"],
+                          title: `第${detail.number}章章纲`,
+                          content: detail.outline || "",
+                        }}
+                      />
+                    </div>
+                    <div className="whitespace-pre-wrap leading-relaxed text-slate-300">{detail.outline || "（未填写）"}</div>
                   </div>
-                )}
-                <div className="text-sm leading-relaxed whitespace-pre-wrap max-h-[420px] overflow-y-auto font-serif">
-                  {detail.body || "（暂无正文）"}
-                </div>
-                {detail.foreshadowing && (
-                  <div className="p-3 bg-amber-500/5 border border-amber-500/20 rounded-lg text-sm">
-                    <div className="text-xs font-medium text-amber-500 mb-1">伏笔</div>
-                    {detail.foreshadowing}
+                </Card>
+                <Card className="cursor-pointer transition-colors hover:border-primary/50" onClick={startEdit} role="button" aria-label="编辑正文">
+                  <div className="p-3 text-sm">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="text-xs font-medium text-primary">正文</div>
+                      <RevisionButton
+                        bookId={bookId}
+                        stage="chapters"
+                        onDone={async () => { await select(detail.id); await load(); }}
+                        onRunningChange={onRunningChange}
+                        target={{
+                          source_id: detail.id,
+                          logical_role: "chapter_body",
+                          section_path: [String(detail.number), "正文"],
+                          title: `第${detail.number}章正文`,
+                          content: revisionPreview(detail.body || ""),
+                        }}
+                      />
+                    </div>
+                    <div className="max-h-[420px] overflow-y-auto whitespace-pre-wrap font-serif leading-relaxed text-slate-300">
+                      {detail.body || "（暂无正文）"}
+                    </div>
                   </div>
-                )}
+                </Card>
+                <Card className="cursor-pointer border-amber-500/20 bg-amber-500/5 transition-colors hover:border-amber-500/50" onClick={startEdit} role="button" aria-label="编辑伏笔">
+                  <div className="p-3 text-sm">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <div className="text-xs font-medium text-amber-500">伏笔与章末资产</div>
+                      <RevisionButton
+                        bookId={bookId}
+                        stage="chapters"
+                        onDone={async () => { await select(detail.id); await load(); }}
+                        onRunningChange={onRunningChange}
+                        target={{
+                          source_id: detail.id,
+                          logical_role: "chapter_foreshadowing",
+                          section_path: [String(detail.number), "伏笔与章末资产"],
+                          title: `第${detail.number}章伏笔与章末资产`,
+                          content: detail.foreshadowing || "",
+                        }}
+                      />
+                    </div>
+                    <div className="whitespace-pre-wrap leading-relaxed text-slate-300">{detail.foreshadowing || "（未填写）"}</div>
+                  </div>
+                </Card>
               </div>
             )}
           </CardContent>

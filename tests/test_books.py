@@ -487,6 +487,9 @@ def test_pipeline_run_stage_writes_outline_and_chapters(tmp_path):
         (root / "story" / "0001" / "chapter.md").write_text(
             "第1章_醒来\n\n正文一\n\n伏笔：黑石。", encoding="utf-8",
         )
+        (root / "story" / "0001" / "chapter_outline.md").write_text(
+            "# 第1章章纲\n\n主角醒来并确认处境。", encoding="utf-8",
+        )
         (root / "story" / "0002").mkdir(parents=True)
         (root / "story" / "0002" / "chapter.md").write_text(
             "第2章_进村\n\n正文二", encoding="utf-8",
@@ -501,6 +504,7 @@ def test_pipeline_run_stage_writes_outline_and_chapters(tmp_path):
         assert len(chapters_list) == 2
         ch = svc.get_chapter("测试书", chapters_list[0].id)
         assert ch.body.strip() == "正文一"
+        assert "主角醒来并确认处境" in ch.outline
         assert "黑石" in ch.foreshadowing
 
     asyncio.run(scenario())

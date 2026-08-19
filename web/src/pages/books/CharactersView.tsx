@@ -2,7 +2,7 @@
  * 角色视图：从上往下展开所有角色设定（垂直流）。
  * 每个角色：标题（姓名/身份）→ 内容字段平铺（身份/简介/性格…），点卡片编辑字段。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Plus, Trash2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -15,6 +15,7 @@ import {
   Character, listCharacters, createCharacter, updateCharacter, deleteCharacter,
 } from "@/lib/booksApi";
 import { PipelineRunner } from "./PipelineRunner";
+import { RevisionButton } from "./RevisionButton";
 import {
   parseMarkdownTable,
   serializeCharacterSections,
@@ -73,7 +74,7 @@ function MarkdownTable({ table }: { table: MarkdownTableData }) {
   );
 }
 
-function LeafCard({ section, onEdit }: { section: CharacterSection; onEdit: () => void }) {
+function LeafCard({ section, onEdit, onRevise }: { section: CharacterSection; onEdit: () => void; onRevise: () => ReactNode }) {
   const fields = section.fields?.length
     ? section.fields
     : [{ label: section.title, value: section.content }];
@@ -86,7 +87,7 @@ function LeafCard({ section, onEdit }: { section: CharacterSection; onEdit: () =
       aria-label={`编辑 ${section.title}`}
     >
       <div className="p-3">
-        <div className="text-xs font-semibold text-primary mb-2">{section.title}</div>
+        <div className="mb-2 flex items-center justify-between gap-2"><div className="text-xs font-semibold text-primary">{section.title}</div>{onRevise()}</div>
         {table ? <MarkdownTable table={table} /> : (
           <div className="space-y-2">
             {fields.map((field, index) => (
@@ -104,11 +105,12 @@ function LeafCard({ section, onEdit }: { section: CharacterSection; onEdit: () =
 }
 
 function FieldTableCard({
-  sections, paths, onEdit,
+  sections, paths, onEdit, onRevise,
 }: {
   sections: CharacterSection[];
   paths: number[][];
   onEdit: (section: CharacterSection, path: number[]) => void;
+  onRevise: (section: CharacterSection, path: number[]) => ReactNode;
 }) {
   return (
     <Card className="overflow-hidden border-border/50 bg-card/70">
@@ -122,14 +124,17 @@ function FieldTableCard({
                 <tr key={`${section.title}-${index}`} className="border-b border-border/40 last:border-b-0">
                   <th className="w-28 px-3 py-3 align-top text-xs font-semibold text-primary">{section.title}</th>
                   <td className="p-0">
-                    <button
-                      type="button"
-                      className="w-full px-3 py-3 text-left whitespace-pre-wrap leading-relaxed text-slate-200 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-                      onClick={() => onEdit(section, paths[index])}
-                      aria-label={`编辑 ${section.title}`}
-                    >
-                      {table ? <MarkdownTable table={table} /> : value || "（未填写）"}
-                    </button>
+                    <div className="flex items-start gap-1 px-2">
+                      <button
+                        type="button"
+                        className="min-w-0 flex-1 px-1 py-3 text-left whitespace-pre-wrap leading-relaxed text-slate-200 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+                        onClick={() => onEdit(section, paths[index])}
+                        aria-label={`编辑 ${section.title}`}
+                      >
+                        {table ? <MarkdownTable table={table} /> : value || "（未填写）"}
+                      </button>
+                      <div className="pt-2">{onRevise(section, paths[index])}</div>
+                    </div>
                   </td>
                 </tr>
               );
@@ -141,10 +146,11 @@ function FieldTableCard({
   );
 }
 
-function SectionTree({ section, path, onEdit, depth = 0 }: {
+function SectionTree({ section, path, onEdit, onRevise, depth = 0 }: {
   section: CharacterSection;
   path: number[];
   onEdit: (section: CharacterSection, path: number[]) => void;
+  onRevise: (section: CharacterSection, path: number[]) => ReactNode;
   depth?: number;
 }) {
   const children = section.children || [];
@@ -160,13 +166,14 @@ function SectionTree({ section, path, onEdit, depth = 0 }: {
             {section.title}
           </h4>
           {hasLeafContent && (
-            <LeafCard section={{ ...section, children: [] }} onEdit={() => onEdit(section, path)} />
+            <LeafCard section={{ ...section, children: [] }} onEdit={() => onEdit(section, path)} onRevise={() => onRevise(section, path)} />
           )}
           {isFieldTable ? (
             <FieldTableCard
               sections={children}
               paths={children.map((_, index) => [...path, index])}
               onEdit={onEdit}
+              onRevise={onRevise}
             />
           ) : (
             <div className={depth === 0 ? "space-y-4 pl-3 border-l border-border/40" : "space-y-3 pl-3 border-l border-border/30"}>
@@ -176,6 +183,7 @@ function SectionTree({ section, path, onEdit, depth = 0 }: {
                   section={child}
                   path={[...path, index]}
                   onEdit={onEdit}
+                  onRevise={onRevise}
                   depth={depth + 1}
                 />
               ))}
@@ -183,18 +191,19 @@ function SectionTree({ section, path, onEdit, depth = 0 }: {
           )}
         </>
       ) : (
-        <LeafCard section={section} onEdit={() => onEdit(section, path)} />
+        <LeafCard section={section} onEdit={() => onEdit(section, path)} onRevise={() => onRevise(section, path)} />
       )}
     </div>
   );
 }
 
 function CharacterBlock({
-  char, onEdit, onDelete,
+  char, onEdit, onDelete, onRevise,
 }: {
   char: Character;
   onEdit: (section: CharacterSection, path: number[]) => void;
   onDelete: () => void;
+  onRevise: (section: CharacterSection, path: number[]) => ReactNode;
 }) {
   return (
     <section className="space-y-4">
@@ -215,13 +224,14 @@ function CharacterBlock({
       {char.sections?.length ? (
         <div className="space-y-5">
           {char.sections.map((section, index) => (
-            <SectionTree key={`${section.title}-${index}`} section={section} path={[index]} onEdit={onEdit} />
+            <SectionTree key={`${section.title}-${index}`} section={section} path={[index]} onEdit={onEdit} onRevise={onRevise} />
           ))}
         </div>
       ) : (
         <LeafCard
           section={{ title: "简介", content: char.summary || "（暂无内容）" }}
           onEdit={() => onEdit({ title: "简介", content: char.content || "" }, [])}
+          onRevise={() => onRevise({ title: "简介", content: char.content || "" }, [])}
         />
       )}
     </section>
@@ -320,6 +330,7 @@ export function CharactersView({ bookId, onRunningChange }: Props) {
         placeholder="输入角色修改要求（如：补充主角的成长弧线；新增配角）…"
         onDone={load}
         onRunningChange={onRunningChange}
+        hasData={chars.length > 0}
       />
 
       <div className="flex items-center justify-between">
@@ -339,6 +350,18 @@ export function CharactersView({ bookId, onRunningChange }: Props) {
               char={c}
               onEdit={(section, path) => openEdit(c, section, path)}
               onDelete={() => remove(c)}
+              onRevise={(section, path) => <RevisionButton
+                bookId={bookId} stage="characters" onDone={load} onRunningChange={onRunningChange}
+                target={{
+                  source_id: c.id,
+                  logical_role: "character_profiles",
+                  section_path: [c.name, ...path.map((index) => String(index)), section.title],
+                  title: `${c.name} · ${section.title}`,
+                  content: section.fields?.length
+                    ? section.fields.map((field) => `${field.label}：${field.value}`).join("\n")
+                    : section.content || "",
+                }}
+              />}
             />
           ))}
         </div>

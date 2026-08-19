@@ -125,6 +125,23 @@ export async function deleteBook(bookId: string) {
   });
 }
 
+export interface RevisionTarget {
+  source_id?: string;
+  source_path?: string;
+  logical_role?: string;
+  section_path?: string[];
+  title: string;
+  content: string;
+  field?: string;
+}
+
+export interface RevisionRequest {
+  mode: "card" | "batch";
+  stage: string;
+  user_request: string;
+  target?: RevisionTarget;
+}
+
 export async function listDeletedBooks() {
   return request<DeletedBook[]>("/books/trash");
 }
@@ -180,6 +197,13 @@ export async function runCreatePipeline(bookId: string, inputs: Record<string, s
 export async function fetchPipelineStatus(bookId: string) {
   return request<{ running: boolean; stage: string; status: string; error: string }>(
     `/books/${encodeURIComponent(bookId)}/pipeline/status`,
+  );
+}
+
+export async function runBookRevision(bookId: string, payload: RevisionRequest) {
+  return request<{ started: boolean; mode: string; stage: string }>(
+    `/books/${encodeURIComponent(bookId)}/revision`,
+    { method: "POST", body: JSON.stringify(payload) },
   );
 }
 

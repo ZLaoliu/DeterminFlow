@@ -101,6 +101,13 @@ class DocumentUpdate(BaseModel):
     content: str = ""
 
 
+class RevisionRequest(BaseModel):
+    mode: str = "card"
+    stage: str
+    user_request: str
+    target: dict[str, Any] | None = None
+
+
 # ---------- 书 ----------
 
 @router.get("")
@@ -180,6 +187,38 @@ async def run_create_pipeline(book_id: str, body: dict, request: Request):
     inputs = (body or {}).get("inputs") or {}
     started = pipeline.run_create(book_id, inputs)
     return {"started": started}
+
+
+@router.post("/{book_id}/revision")
+async def run_book_revision(book_id: str, body: RevisionRequest, request: Request):
+    """运行单卡抽卡或跨卡片综合修改。"""
+    import json as _json
+    from src.books.pipeline import PIPELINE_STAGES
+
+    if body.mode not in {"card", "batch"}:
+        raise HTTPException(status_code=400, detail="修改模式必须是 card 或 batch")
+    if body.stage not in PIPELINE_STAGES:
+        raise HTTPException(status_code=400, detail=f"未知阶段: {body.stage}")
+    if not body.user_request.strip():
+        raise HTTPException(status_code=400, detail="修改意见不能为空")
+    if len(body.user_request) > 20_000:
+        raise HTTPException(status_code=400, detail="修改意见过长")
+    target_text = _json.dumps(body.target or {}, ensure_ascii=False)
+    if len(target_text) > 80_000:
+        raise HTTPException(status_code=400, detail="目标卡片上下文过长")
+    pipeline = _get_pipeline(request)
+    _require_book(pipeline.service, book_id)
+    try:
+        started = pipeline.run_revision(
+            book_id,
+            mode=body.mode,
+            stage=body.stage,
+            user_request=body.user_request,
+            target=body.target,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"started": started, "mode": body.mode, "stage": body.stage}
 
 
 @router.get("/{book_id}/pipeline/status")
@@ -376,10 +415,22 @@ def create_worldview(book_id: str, body: WorldviewCreate, request: Request):
 @router.put("/{book_id}/worldview/{item_id}")
 def update_worldview(book_id: str, item_id: str, body: WorldviewUpdate, request: Request):
     svc = _get_service(request)
+    book = _require_book(svc, book_id)
+    pipeline = _get_pipeline(request)
+    if pipeline.is_running(book_id):
+        raise HTTPException(status_code=409, detail="当前已有管线任务运行，请稍后重试")
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     item = svc.update_worldview(book_id, item_id, updates)
     if item is None:
         raise HTTPException(status_code=404, detail="世界观条目不存在")
+    # 世界观权威源是结构化 JSON，不能把可读 Markdown 反解析覆盖回去。
+    # 使用修订 Workflow 对目标块做受约束更新并联动相关文件。
+    request_text = f"将世界观条目《{item.title}》按以下内容更新，并同步所有相关文件：\n{item.content}"
+    if not pipeline.run_revision(
+        book.book_id, mode="card", stage="worldview", user_request=request_text,
+        target={"source_id": item_id, "logical_role": "worldview", "title": item.title, "content": item.content},
+    ):
+        raise HTTPException(status_code=409, detail="当前已有管线任务运行，请稍后重试")
     return item.to_dict()
 
 
@@ -412,10 +463,20 @@ def create_character(book_id: str, body: CharacterCreate, request: Request):
 @router.put("/{book_id}/characters/{char_id}")
 def update_character(book_id: str, char_id: str, body: CharacterUpdate, request: Request):
     svc = _get_service(request)
+    book = _require_book(svc, book_id)
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     char = svc.update_character(book_id, char_id, updates)
     if char is None:
         raise HTTPException(status_code=404, detail="角色不存在")
+    pipeline = _get_pipeline(request)
+    root = pipeline._book_root(book)
+    if root is not None:
+        profiles = pipeline._role_path(root, "character_profiles")
+        blocks = []
+        for current in svc.list_characters(book_id):
+            blocks.append(f"## {current.name}\n\n**身份**：{current.identity}\n\n{current.content}".strip())
+        profiles.parent.mkdir(parents=True, exist_ok=True)
+        profiles.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
     return char.to_dict()
 
 
@@ -453,22 +514,47 @@ def _enrich_near_outline(near_tree, volume_tree, workspace_root) -> None:
 
     cache: dict = {}
     volume_cache: dict = {}
-    if workspace_root is not None:
-        try:
-            cache = _json.loads((workspace_root / "cache" / "no" / "near_term.json").read_text(encoding="utf-8"))
-        except (OSError, _json.JSONDecodeError):
-            pass
-        try:
-            volume_cache = _json.loads((workspace_root / "cache" / "vo" / "volume.json").read_text(encoding="utf-8"))
-        except (OSError, _json.JSONDecodeError):
-            pass
+    def load_json(*relative_names: str) -> dict:
+        if workspace_root is None:
+            return {}
+        for relative in relative_names:
+            try:
+                value = _json.loads((workspace_root / relative).read_text(encoding="utf-8"))
+            except (OSError, _json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(value, dict):
+                return value
+        return {}
+
+    cache = load_json(
+        "cache/near_outline/near_outline.json",
+        "cache/no/near_term.json",
+    )
+    volume_cache = load_json(
+        "cache/volume_outline/volume_outline.json",
+        "cache/vo/volume.json",
+    )
+    # 新管线以 near_outline/volume_outline 包裹正文；旧管线直接把字段放在顶层。
+    if isinstance(cache.get("near_outline"), dict):
+        cache = cache["near_outline"]
+    if isinstance(volume_cache.get("volume_outline"), dict):
+        volume_cache = volume_cache["volume_outline"]
 
     target_index = max(0, int(cache.get("volume_number") or 1) - 1)
     target_volume = volume_tree[target_index] if target_index < len(volume_tree) else None
-    generated_chapters = {
-        int(item.get("number")): item for item in cache.get("chapters", [])
-        if isinstance(item, dict) and str(item.get("number", "")).isdigit()
-    }
+    generated_chapters: dict[int, dict] = {}
+    raw_chapters = list(cache.get("chapters") or [])
+    for phase in cache.get("phases") or []:
+        if isinstance(phase, dict):
+            raw_chapters.extend(phase.get("events") or [])
+    for item in raw_chapters:
+        if not isinstance(item, dict):
+            continue
+        number = item.get("number", item.get("chapter"))
+        if str(number).isdigit():
+            if not item.get("summary") and item.get("result"):
+                item = {**item, "summary": item.get("result")}
+            generated_chapters[int(number)] = item
     decisions = {
         int(item.get("chapter")): item for item in cache.get("decision_points", [])
         if isinstance(item, dict) and str(item.get("chapter", "")).isdigit()
@@ -501,6 +587,10 @@ def _enrich_near_outline(near_tree, volume_tree, workspace_root) -> None:
                 chapter.fields["节奏"] = str(generated.get("rhythm") or "")
             if not chapter.fields.get("世界时间推进"):
                 chapter.fields["世界时间推进"] = str(generated.get("time_advance") or "")
+            if not chapter.fields.get("关键冲突"):
+                chapter.fields["关键冲突"] = str(generated.get("key_conflict") or generated.get("conflict") or "")
+            if not chapter.fields.get("章末钩子"):
+                chapter.fields["章末钩子"] = str(generated.get("hook") or "")
             decision = decisions.get(number)
             if decision:
                 conflict = f"{decision.get('character', '')}：{decision.get('choice', '')}"
@@ -526,12 +616,18 @@ def _enrich_near_outline(near_tree, volume_tree, workspace_root) -> None:
 @router.put("/{book_id}/outline")
 def update_outline(book_id: str, body: OutlineUpdate, request: Request):
     svc = _get_service(request)
-    _require_book(svc, book_id)
+    book = _require_book(svc, book_id)
     if body.kind not in {"near", "volume"}:
         raise HTTPException(status_code=400, detail="kind 必须为 near 或 volume")
     ok = svc.update_outline(book_id, body.kind, body.content)
     if not ok:
         raise HTTPException(status_code=404, detail="书籍不存在")
+    pipeline = _get_pipeline(request)
+    root = pipeline._book_root(book)
+    if root is not None:
+        target = pipeline._role_path(root, "near_outline" if body.kind == "near" else "volume_outline")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body.content or "", encoding="utf-8")
     return {"success": True, "kind": body.kind}
 
 
@@ -543,20 +639,35 @@ def get_documents(book_id: str, request: Request):
     if root is not None:
         pipeline._sync_documents_from_disk(book, root)
     return {
-        "documents": [
-            item.to_dict() for item in pipeline.service.list_documents(book_id)
-            if item.source == "story_plan.md"
-        ]
+        "documents": [item.to_dict() for item in pipeline.service.list_documents(book_id)]
     }
 
 
 @router.put("/{book_id}/documents/{item_id}")
 def update_document(book_id: str, item_id: str, body: DocumentUpdate, request: Request):
     svc = _get_service(request)
-    _require_book(svc, book_id)
+    book = _require_book(svc, book_id)
+    existing = next((item for item in svc.list_documents(book_id) if item.id == item_id), None)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="文档不存在")
     item = svc.update_document(book_id, item_id, body.content)
     if item is None:
         raise HTTPException(status_code=404, detail="文档不存在")
+    # 文档副本编辑后同步回 Workflow 共享工作区，保证后续管线读取到最新内容。
+    pipeline = getattr(request.app.state, "books_pipeline", None)
+    if pipeline is not None:
+        root = pipeline._book_root(book)
+        source = existing.source.replace("\\", "/")
+        if source == "story_plan.md":
+            source = "meta/story_plan.md"
+        if root is not None and source:
+            target = (root / source).resolve()
+            try:
+                target.relative_to(root.resolve())
+            except ValueError:
+                raise HTTPException(status_code=400, detail="文档来源路径无效") from None
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body.content or "", encoding="utf-8")
     return item.to_dict()
 
 
@@ -588,10 +699,23 @@ def get_chapter(book_id: str, ch_id: str, request: Request):
 @router.put("/{book_id}/chapters/{ch_id}")
 def update_chapter(book_id: str, ch_id: str, body: ChapterUpdate, request: Request):
     svc = _get_service(request)
+    book = _require_book(svc, book_id)
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     chapter = svc.update_chapter(book_id, ch_id, updates)
     if chapter is None:
         raise HTTPException(status_code=404, detail="章节不存在")
+    pipeline = _get_pipeline(request)
+    root = pipeline._book_root(book)
+    if root is not None:
+        chapter_dir = root / "story" / f"{chapter.number:04d}"
+        chapter_dir.mkdir(parents=True, exist_ok=True)
+        shared_body = chapter.body or ""
+        (chapter_dir / "chapter.md").write_text(
+            f"# 第{chapter.number}章 {chapter.title}\n\n{shared_body}".rstrip() + "\n",
+            encoding="utf-8",
+        )
+        (chapter_dir / "body.md").write_text(shared_body, encoding="utf-8")
+        (chapter_dir / "foreshadowing.md").write_text(chapter.foreshadowing or "", encoding="utf-8")
     return chapter.to_dict()
 
 
@@ -662,8 +786,8 @@ def import_pipeline_book(svc: BookService, title: str, book_dir) -> dict:
             imported["characters"] += 1
     # 3. 大纲
     outline_names = {
-        "volume": ("volume_outline.md", "volume_outline_new.md", "volume_outline.json"),
-        "near": ("near_term_outline.md", "near_outline.md", "near_outline_new.md", "near_outline.json"),
+        "volume": ("volume_outline_v2.md", "volume_outline.md", "volume_outline_new.md", "volume_outline.json"),
+        "near": ("near_term_outline_v2.md", "near_outline.md", "near_term_outline.md", "near_outline_new.md", "near_outline.json"),
     }
     for kind, names in outline_names.items():
         md = next((book_dir / "outline" / name for name in names if (book_dir / "outline" / name).is_file()), None)

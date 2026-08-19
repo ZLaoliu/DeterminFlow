@@ -56,7 +56,7 @@ def test_tauri_bundle_is_a_per_user_nsis_installer() -> None:
 
     assert config["productName"] == "DeterminFlow"
     assert bundle["targets"] == ["nsis"]
-    assert bundle["createUpdaterArtifacts"] is True
+    assert bundle["createUpdaterArtifacts"] is False
     assert bundle["icon"] == ["icons/icon.ico", "icons/icon.png"]
     assert nsis["installMode"] == "currentUser"
     assert nsis["installerIcon"] == "icons/icon.ico"
@@ -71,7 +71,7 @@ def test_tauri_bundle_is_a_per_user_nsis_installer() -> None:
     )
     updater = config["plugins"]["updater"]
     assert updater["endpoints"] == [
-        "https://github.com/alikon-art/DeterminFlow/releases/latest/download/latest.json"
+        "https://github.com/ZLaoliu/DeterminFlow/releases/latest/download/latest.json"
     ]
     assert len(updater["pubkey"]) > 100
     assert b"minisign public key" in base64.b64decode(
@@ -266,9 +266,10 @@ def test_stage_defaults_uses_sanitized_overrides(
     }
     plugin_source = json.loads((output / "plugin-sources.json").read_text())
     assert plugin_source["official_sources"][0]["url"].startswith("https://github.com/")
-    assert plugin_source["official_sources"][0]["mirrors"] == [
-        "https://gitee.com/alikon/DeterminFlow-Plugins.git"
-    ]
+    assert plugin_source["official_sources"][0]["url"] == (
+        "https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins.git"
+    )
+    assert plugin_source["official_sources"][0]["mirrors"] == []
     assert plugin_source["official_sources"][0]["ref"] == "main"
     assert (output / "models_config.json").read_text() == (
         output / "models_config.example.json"
@@ -462,7 +463,7 @@ def test_desktop_versions_are_consistent() -> None:
         encoding="utf-8"
     )
 
-    assert tauri["version"] == "1.0.9"
+    assert tauri["version"] == "1.0.10"
     assert package["version"] == tauri["version"]
     assert f'version = "{tauri["version"]}"' in cargo
 

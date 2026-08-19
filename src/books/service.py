@@ -314,9 +314,14 @@ class BookService:
             "worldview": count("worldview"),
             "characters": count("characters"),
             "outline": (
-                1 if (book_dir / "outline" / "volume_outline.md").exists() else 0
+                1 if any((book_dir / "outline" / name).exists() for name in (
+                    "volume_outline_v2.md", "volume_outline.md", "volume_outline_new.md",
+                )) else 0
             ) + (
-                1 if (book_dir / "outline" / "near_outline.md").exists() else 0
+                1 if any((book_dir / "outline" / name).exists() for name in (
+                    "near_term_outline_v2.md", "near_outline.md", "near_term_outline.md",
+                    "near_outline_new.md",
+                )) else 0
             ),
             "chapters": len([d for d in chapters.iterdir() if d.is_dir()])
             if chapters.exists() else 0,
@@ -337,11 +342,12 @@ class BookService:
             except OSError:
                 continue
             fm, body = _parse_frontmatter(raw)
-            sections = story_plan_to_sections(body.strip()) if str(fm.get("source") or "") == "story_plan.md" else content_to_sections(body.strip())
+            source = str(fm.get("source") or md.name)
+            sections = story_plan_to_sections(body.strip()) if Path(source).name == "story_plan.md" else content_to_sections(body.strip())
             result.append(BookDocument(
                 id=md.stem, title=str(fm.get("title") or md.stem),
                 category=str(fm.get("category") or "其他"),
-                content=body.strip(), source=str(fm.get("source") or md.name),
+                content=body.strip(), source=source,
                 sections=sections,
             ))
         return result
@@ -374,7 +380,7 @@ class BookService:
         return BookDocument(
             item_id, str(fm.get("title") or item_id), str(fm.get("category") or "其他"),
             body, str(fm.get("source") or ""),
-            story_plan_to_sections(body) if str(fm.get("source") or "") == "story_plan.md" else content_to_sections(body),
+            story_plan_to_sections(body) if Path(str(fm.get("source") or "")).name == "story_plan.md" else content_to_sections(body),
         )
 
     # ----------------------------------------------------------
@@ -614,8 +620,14 @@ class BookService:
         book_dir = self._book_dir(book_id)
         if book_dir is None:
             return False
-        filename = "near_outline.md" if kind == "near" else "volume_outline.md"
-        (book_dir / "outline" / filename).write_text(content, encoding="utf-8")
+        if kind not in {"near", "volume"}:
+            return False
+        target = _find_outline_file(book_dir, kind)
+        if target is None:
+            filename = "near_outline.md" if kind == "near" else "volume_outline.md"
+            target = book_dir / "outline" / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
         return True
 
     # ----------------------------------------------------------
@@ -656,7 +668,7 @@ class BookService:
             title=title,
             number=number,
             status=str(fm.get("status") or "草稿"),
-            outline=_first_paragraph(body),
+            outline=body.strip(),
             file_path=f"chapters/{ch_dir.name}",
         )
 
@@ -936,9 +948,15 @@ def _find_outline_file(book_dir: Path, kind: str) -> Path | None:
     those existing books readable.
     """
     names = (
-        ("near_outline.md", "near_term_outline.md", "near_outline_new.md", "near_outline.json")
+        (
+            "near_term_outline_v2.md", "near_outline.md", "near_term_outline.md",
+            "near_outline_new.md", "near_outline.json",
+        )
         if kind == "near"
-        else ("volume_outline.md", "volume_outline_new.md", "volume_outline.json")
+        else (
+            "volume_outline_v2.md", "volume_outline.md", "volume_outline_new.md",
+            "volume_outline.json",
+        )
     )
     for name in names:
         candidate = book_dir / "outline" / name

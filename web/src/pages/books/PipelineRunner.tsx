@@ -7,7 +7,7 @@ import { Loader2, PencilLine, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { fetchPipelineStatus, runPipelineStage } from "@/lib/booksApi";
+import { fetchPipelineStatus, runBookRevision, runPipelineStage } from "@/lib/booksApi";
 
 interface Props {
   bookId: string;
@@ -17,12 +17,13 @@ interface Props {
   onDone: () => void;
   onRunningChange?: (running: boolean) => void;
   hasData?: boolean;   // 已有数据 → 修改模式；无数据 → 生成模式
+  alwaysRunStage?: boolean;
 }
 
 export function PipelineRunner({
-  bookId, stage, stageLabel, placeholder, onDone, onRunningChange, hasData,
+  bookId, stage, stageLabel, placeholder, onDone, onRunningChange, hasData, alwaysRunStage,
 }: Props) {
-  const isGenerate = !hasData;
+  const isGenerate = !hasData || alwaysRunStage;
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
@@ -64,7 +65,13 @@ export function PipelineRunner({
     setRunning(true);
     setError("");
     try {
-      const result = await runPipelineStage(bookId, stage, input.trim());
+      const result = isGenerate
+        ? await runPipelineStage(bookId, stage, input.trim())
+        : await runBookRevision(bookId, {
+            mode: "batch",
+            stage,
+            user_request: input.trim(),
+          });
       if (!result.started) {
         setError("当前已有任务在运行，请稍候");
         setRunning(false);
@@ -82,12 +89,12 @@ export function PipelineRunner({
       <CardHeader className="pb-2">
         <CardTitle className="text-sm flex items-center gap-2">
           <PencilLine className="w-4 h-4 text-primary" aria-hidden="true" />
-          {isGenerate ? `生成${stageLabel}` : `修改${stageLabel}`}
+          {isGenerate ? `生成${stageLabel}` : `综合修改${stageLabel}`}
         </CardTitle>
         <CardDescription className="text-xs">
           {isGenerate
             ? `输入关键内容，AI 会在本书创作会话中按规范生成${stageLabel}（生成后可编辑）`
-            : `输入修改要求，AI 会在本书创作会话中按规范更新${stageLabel}（既有内容会保留并按其调整）`}
+            : `可同时输入多条修改意见，系统会统一分析、更新相关内容并检查关联资料`}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -108,7 +115,7 @@ export function PipelineRunner({
           >
             {running
               ? (<><Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />{isGenerate ? "生成中…" : "修改中…"}</>)
-              : (isGenerate ? "开始生成" : "提交修改")}
+              : (isGenerate ? "开始生成" : "提交综合修改")}
           </Button>
           {running && <span className="text-xs text-muted-foreground">正在本书创作会话中执行，完成后自动刷新…</span>}
           {error && (

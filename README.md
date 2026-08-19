@@ -169,8 +169,8 @@ DeterminFlow 解决流程怎么执行，Plugin 则把它和运行所需的能力
 ### 官方插件与开源案例
 
 官方插件统一发布在
-[`DeterminFlow-Plugins`](https://github.com/alikon-art/DeterminFlow-Plugins)。其中
-[`bishu-novel`](https://github.com/alikon-art/DeterminFlow-Plugins/tree/main/plugins/bishu-novel)
+[`DeterminFlow-Novel-Plugins`](https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins)。其中
+[`bishu-novel`](https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins/tree/main/plugins/bishu-novel)
 是从笔枢写作真实生产链路整理出的开源 AI 小说 Workflow 案例。当前公开版包含：
 
 | 生产 Workflow | 编排节点 | Agent / Prompt 组合 | 可复用脚本模块 |
@@ -181,7 +181,7 @@ DeterminFlow 解决流程怎么执行，Plugin 则把它和运行所需的能力
 SSE Job、PostgreSQL 迁移和断点恢复。Plugin 是你打包交付一套完整 AI 业务引擎的最佳选择。
 
 同仓库还提供可选的
-[`public-api`](https://github.com/alikon-art/DeterminFlow-Plugins/tree/main/plugins/public-api)
+[`public-api`](https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins/tree/main/plugins/public-api)
 公益模型 Plugin。Windows 桌面版可在首次引导或 Plugin 页面安装；未安装或未启用时，
 Core 不加载公益模型服务逻辑。
 

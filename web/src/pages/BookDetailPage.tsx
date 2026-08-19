@@ -21,7 +21,7 @@ type Section = "worldview" | "characters" | "documents" | "outline" | "chapters"
 const MENU: { key: Section; label: string; icon: typeof Globe2 }[] = [
   { key: "worldview", label: "世界观", icon: Globe2 },
   { key: "characters", label: "角色", icon: Users },
-  { key: "documents", label: "故事宏观规则", icon: FileCog },
+  { key: "documents", label: "创作资料", icon: FileCog },
   { key: "outline", label: "卷纲与近纲", icon: BookOpen },
   { key: "chapters", label: "章节", icon: LibraryBig },
 ];

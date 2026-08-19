@@ -174,8 +174,8 @@ Common use cases include:
 ### Official plugins and an open-source case study
 
 Official plugins live in
-[`DeterminFlow-Plugins`](https://github.com/alikon-art/DeterminFlow-Plugins). The
-[`bishu-novel`](https://github.com/alikon-art/DeterminFlow-Plugins/tree/main/plugins/bishu-novel)
+[`DeterminFlow-Novel-Plugins`](https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins). The
+[`bishu-novel`](https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins/tree/main/plugins/bishu-novel)
 package is an open-source AI novel Workflow case drawn from NovelBuilt's production pipeline. Its
 current public release contains:
 

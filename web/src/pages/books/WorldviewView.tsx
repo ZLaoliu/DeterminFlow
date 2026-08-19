@@ -3,7 +3,7 @@
  * 一级/二级为标题展示（维度），实体块（一组字段如 时代/事件/长期影响）为一卡片，
  * 卡片内字段按序排列（label: value），内容全展开；点卡片弹出字段级编辑。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Plus, Trash2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,6 +16,7 @@ import {
   WorldviewItem, listWorldview, createWorldview, updateWorldview, deleteWorldview,
 } from "@/lib/booksApi";
 import { PipelineRunner } from "./PipelineRunner";
+import { RevisionButton } from "./RevisionButton";
 import { parseMarkdownTable, serializeMarkdownTable, type MarkdownTableData } from "./bookContentUtils";
 
 interface Props {
@@ -42,9 +43,9 @@ function MarkdownTable({ table }: { table: MarkdownTableData }) {
 
 /** 实体块卡片：标题 + 字段列表（label: value 行） */
 function EntityCard({
-  title, fields, content, onEdit, onDelete,
+  title, fields, content, onEdit, onDelete, onRevise,
 }: {
-  title: string; fields: FieldDraft[]; content: string; onEdit: () => void; onDelete: () => void;
+  title: string; fields: FieldDraft[]; content: string; onEdit: () => void; onDelete: () => void; onRevise: () => ReactNode;
 }) {
   return (
     <Card
@@ -56,14 +57,17 @@ function EntityCard({
       <div className="p-4">
         <div className="flex items-start justify-between gap-2 mb-2">
           <div className="text-sm font-medium text-primary">{title}</div>
-          <button
-            type="button"
-            aria-label={`删除 ${title}`}
-            onClick={(e) => { e.stopPropagation(); onDelete(); }}
-            className="p-1 text-muted-foreground opacity-0 hover:opacity-100 hover:text-red-400 transition-opacity"
-          >
-            <Trash2 size={13} />
-          </button>
+          <div className="flex items-center gap-1">
+            {onRevise()}
+            <button
+              type="button"
+              aria-label={`删除 ${title}`}
+              onClick={(e) => { e.stopPropagation(); onDelete(); }}
+              className="p-1 text-muted-foreground opacity-0 hover:opacity-100 hover:text-red-400 transition-opacity"
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
         </div>
         {fields.length > 0 ? (
           <div className="space-y-2">
@@ -162,6 +166,7 @@ export function WorldviewView({ bookId, onRunningChange }: Props) {
         placeholder="输入世界观修改要求（如：补充天机锁的边界；调整力量体系；按「维度→条目→字段」整理）…"
         onDone={load}
         onRunningChange={onRunningChange}
+        hasData={items.length > 0}
       />
 
       <div className="flex items-center justify-between">
@@ -206,6 +211,10 @@ export function WorldviewView({ bookId, onRunningChange }: Props) {
                                   table: child.fields?.length === 1 ? parseMarkdownTable(child.fields[0].value || "") : child.fields?.length ? null : parseMarkdownTable(child.content || ""),
                                 })}
                                 onDelete={() => remove(item)}
+                                onRevise={() => <RevisionButton
+                                  bookId={bookId} stage="worldview" onDone={load} onRunningChange={onRunningChange}
+                                  target={{ source_id: item.id, logical_role: "worldview", section_path: [item.title, sec.title, child.title], title: child.title, content: (child.fields || []).length ? (child.fields || []).map((field) => `${field.label}：${field.value}`).join("\n") : child.content || "" }}
+                                />}
                               />
                             ))}
                           </div>
@@ -224,6 +233,10 @@ export function WorldviewView({ bookId, onRunningChange }: Props) {
                           table: parseMarkdownTable(sec.content || ""),
                         })}
                         onDelete={() => remove(item)}
+                        onRevise={() => <RevisionButton
+                          bookId={bookId} stage="worldview" onDone={load} onRunningChange={onRunningChange}
+                          target={{ source_id: item.id, logical_role: "worldview", section_path: [item.title, sec.title], title: sec.title, content: sec.content || "" }}
+                        />}
                       />
                     );
                   })
@@ -238,6 +251,10 @@ export function WorldviewView({ bookId, onRunningChange }: Props) {
                       table: parseMarkdownTable(item.content || ""),
                     })}
                     onDelete={() => remove(item)}
+                    onRevise={() => <RevisionButton
+                      bookId={bookId} stage="worldview" onDone={load} onRunningChange={onRunningChange}
+                      target={{ source_id: item.id, logical_role: "worldview", section_path: [item.title], title: item.title, content: item.content || "" }}
+                    />}
                   />
                 )}
               </div>

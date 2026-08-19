@@ -35,12 +35,10 @@ DESKTOP_OVERRIDES: dict[str, Any] = {
         "schema_version": 1,
         "official_sources": [
             {
-                "id": "determinflow-official",
-                "name": "DeterminFlow Official Plugins",
-                "url": "https://github.com/alikon-art/DeterminFlow-Plugins.git",
-                "mirrors": [
-                    "https://gitee.com/alikon/DeterminFlow-Plugins.git"
-                ],
+                "id": "zlaoliu-novel-plugins",
+                "name": "DeterminFlow Novel Plugins",
+                "url": "https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins.git",
+                "mirrors": [],
                 "ref": "main",
             }
         ],
