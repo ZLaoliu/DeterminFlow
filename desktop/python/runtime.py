@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -79,6 +80,141 @@ def refresh_official_plugin_sources(
         return False
     _write_json_atomic(user_path, updated)
     return True
+
+
+_LEGACY_NOVEL_PLUGIN_SOURCE = (
+    "https://github.com/alikon-art/DeterminFlow-Plugins.git"
+)
+_NOVEL_PLUGIN_SOURCE = (
+    "https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins.git"
+)
+
+
+def migrate_legacy_novel_plugins(user_root: Path) -> list[str]:
+    """Move old novel-plugin lock records to the maintained fork.
+
+    Older installations keep an immutable checkout from the upstream plugin
+    repository.  Updating ``plugin-sources.json`` alone cannot change that
+    checkout because PluginStore deliberately forbids changing a package's
+    source during a normal update.  Stage the replacement in a temporary
+    store first, then atomically replace only the lock record, so a failed
+    network fetch leaves the old installation usable.
+    """
+    try:
+        from src.plugin_system.store import PluginStore
+    except Exception:
+        return []
+
+    plugins_root = (user_root / "data" / "plugins").resolve()
+    lock_path = plugins_root / "plugins.lock.json"
+    if not lock_path.is_file():
+        return []
+    try:
+        document = json.loads(lock_path.read_text(encoding="utf-8"))
+        records = document.get("plugins")
+        if document.get("schema_version") != 1 or not isinstance(records, dict):
+            return []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+    legacy = PluginStore.canonicalize_source(_LEGACY_NOVEL_PLUGIN_SOURCE)[0]
+    target = PluginStore.canonicalize_source(_NOVEL_PLUGIN_SOURCE)[0]
+    # A previous build briefly used ``migrate`` as a private marker.  It was
+    # never part of PluginStore's public pending-action contract, so normalize
+    # it before the backend constructs PluginStore.  This also repairs an
+    # installation that was interrupted after the repository migration but
+    # before the next backend startup.
+    normalized_pending = False
+    for payload in records.values():
+        if isinstance(payload, dict) and payload.get("pending_action") == "migrate":
+            payload["pending_action"] = None
+            normalized_pending = True
+    if normalized_pending:
+        _write_json_atomic(lock_path, document)
+
+    candidates = [
+        (plugin_id, payload)
+        for plugin_id, payload in records.items()
+        if isinstance(payload, dict) and payload.get("source") == legacy
+    ]
+    if not candidates:
+        return []
+
+    migrated: list[str] = []
+    staging_root = plugins_root / "staging"
+    staging_root.mkdir(parents=True, exist_ok=True)
+    for plugin_id, payload in candidates:
+        active = payload.get("active_revision") or {}
+        subdirectory = str(payload.get("subdirectory") or "")
+        requested_ref = str(active.get("requested_ref") or "main")
+        # Only the maintained novel repository is eligible for this migration.
+        # Other upstream packages remain untouched and continue to be managed
+        # by the normal Plugin update flow.
+        if plugin_id != "bishu-novel":
+            continue
+        temporary_root = Path(tempfile.mkdtemp(prefix=f"migrate-{plugin_id}-", dir=staging_root))
+        try:
+            stage_store = PluginStore(
+                temporary_root,
+                official_sources=(target,),
+            )
+            replacement = stage_store.install(
+                plugin_id,
+                _NOVEL_PLUGIN_SOURCE,
+                ref=requested_ref,
+                subdirectory=subdirectory,
+            )
+            source_checkout = Path(replacement.active_revision.checkout_path)
+            destination = plugins_root / "checkouts" / plugin_id / (
+                f"{replacement.active_revision.commit}-"
+                f"{replacement.active_revision.content_sha256[:16]}"
+            )
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                if stage_store._content_sha256(destination) != replacement.active_revision.content_sha256:
+                    # This path is content-addressed and cannot be referenced by
+                    # the legacy lock record.  A previous interrupted migration
+                    # may have left a partial checkout under the same name.
+                    if destination.is_dir() and not destination.is_symlink():
+                        shutil.rmtree(destination)
+                    else:
+                        destination.unlink(missing_ok=True)
+                    shutil.copytree(source_checkout, destination, symlinks=True)
+            else:
+                shutil.copytree(source_checkout, destination, symlinks=True)
+
+            migrated_revision = {
+                **replacement.active_revision.__dict__,
+                "checkout_path": str(destination.resolve()),
+            }
+            # PluginStore's lock serializer expects a relative checkout path.
+            migrated_revision["checkout"] = destination.resolve().relative_to(
+                plugins_root
+            ).as_posix()
+            migrated_revision.pop("checkout_path", None)
+            updated = dict(payload)
+            updated["source"] = target
+            updated["source_kind"] = "git"
+            updated["trust"] = "official"
+            # Old upstream revisions must not remain rollback candidates after
+            # changing repository ownership.
+            updated["history"] = []
+            updated["active_revision"] = migrated_revision
+            # The repository switch is already fully staged.  There is no
+            # extra PluginStore action to apply; leaving this as None keeps
+            # the lock schema valid and lets the Host rebuild its runtime
+            # resource projection on the same startup.
+            updated["pending_action"] = None
+            records[plugin_id] = updated
+            _write_json_atomic(lock_path, document)
+            migrated.append(plugin_id)
+        except Exception:
+            # Leave both the old checkout and its lock record intact.  A later
+            # launch can retry after connectivity or repository issues clear.
+            continue
+        finally:
+            shutil.rmtree(temporary_root, ignore_errors=True)
+    return migrated
 
 
 def _write_json_atomic(path: Path, payload: object) -> None:
@@ -181,6 +317,7 @@ def prepare_runtime(user_root: Path, port: int) -> None:
     resolved_root = user_root.expanduser().resolve()
     seed_user_config(resolved_root)
     refresh_official_plugin_sources(resolved_root)
+    migrate_legacy_novel_plugins(resolved_root)
     seed_bundled_plugins(resolved_root)
 
     data_dir = resolved_root / "data"

@@ -36,7 +36,7 @@ DESKTOP_OVERRIDES: dict[str, Any] = {
         "official_sources": [
             {
                 "id": "zlaoliu-novel-plugins",
-                "name": "New Novel Plugins",
+                "name": "ZLaoliu Novel Plugins",
                 "url": "https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins.git",
                 "mirrors": [],
                 "ref": "main",
