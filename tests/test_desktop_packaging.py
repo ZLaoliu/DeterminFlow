@@ -197,7 +197,7 @@ def test_desktop_lifecycle_cleans_up_the_backend_before_every_exit() -> None:
     assert "prepare_for_update," in main_source
     assert "updater::check_update_sources," in main_source
     assert "releases/latest/download/latest.json" in updater_source
-    assert "gitee.com/api/v5/repos/alikon/DeterminFlow/releases/latest" in updater_source
+    assert "gitee.com/api/v5/repos/ZLaoliu/DeterminFlow/releases/latest" in updater_source
     assert "github_version > gitee_version" in updater_source
     assert "primary: UpdateSource::Gitee" in updater_source
     assert "fallback: Some(UpdateSource::Github)" in updater_source

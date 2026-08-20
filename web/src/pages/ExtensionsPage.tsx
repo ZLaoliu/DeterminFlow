@@ -131,8 +131,7 @@ export default function ExtensionsPage() {
 
   useEffect(() => {
     void load(true);
-    void loadCatalog();
-  }, [load, loadCatalog]);
+  }, [load]);
 
   useEffect(() => {
     if (
@@ -328,7 +327,7 @@ export default function ExtensionsPage() {
                 disabled={loading || refreshing || catalogLoading || Boolean(busyAction)}
               >
                 <RefreshCw className={refreshing || catalogLoading ? "animate-spin" : ""} data-icon="inline-start" aria-hidden="true" />
-                检查更新
+                手动检查更新
               </Button>
               <Button type="button" onClick={() => openCatalog()} disabled={data.package_management_read_only}>
                 <PackagePlus data-icon="inline-start" aria-hidden="true" />添加插件

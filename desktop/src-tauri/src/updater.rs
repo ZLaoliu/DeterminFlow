@@ -8,9 +8,9 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use url::Url;
 
 const GITHUB_UPDATE_ENDPOINT: &str =
-    "https://github.com/alikon-art/DeterminFlow/releases/latest/download/latest.json";
+    "https://github.com/ZLaoliu/DeterminFlow/releases/latest/download/latest.json";
 const GITEE_LATEST_RELEASE_API: &str =
-    "https://gitee.com/api/v5/repos/alikon/DeterminFlow/releases/latest";
+    "https://gitee.com/api/v5/repos/ZLaoliu/DeterminFlow/releases/latest";
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Deserialize)]

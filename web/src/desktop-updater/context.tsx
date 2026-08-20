@@ -2,12 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
 
 import {
-  DESKTOP_UPDATE_LAST_CHECK_KEY,
   calculateDownloadProgress,
   describeUpdateError,
   downloadUpdateWithFallback,
   isDesktopRuntime,
-  shouldAutoCheckForUpdate,
 } from "../lib/desktop-update";
 import {
   DesktopUpdateContext,
@@ -26,17 +24,9 @@ interface UpdateMetadata {
   rawJson: Record<string, unknown>;
 }
 
-function readLastCheck(): string | null {
-  try {
-    return window.localStorage.getItem(DESKTOP_UPDATE_LAST_CHECK_KEY);
-  } catch {
-    return null;
-  }
-}
-
 function rememberSuccessfulCheck(): void {
   try {
-    window.localStorage.setItem(DESKTOP_UPDATE_LAST_CHECK_KEY, String(Date.now()));
+    window.localStorage.setItem("determinflow.desktopUpdate.lastManualCheck", String(Date.now()));
   } catch {
     // A blocked localStorage must not disable updates for the desktop app.
   }
@@ -185,11 +175,8 @@ export function DesktopUpdateProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!enabled) return;
-    if (shouldAutoCheckForUpdate(readLastCheck())) {
-      void performCheck(true);
-      return;
-    }
-
+    // Updates are intentionally manual.  Do not contact GitHub/Gitee during
+    // startup; the Settings panel's check button is the only update probe.
     void import("@tauri-apps/api/app")
       .then(({ getVersion }) => getVersion())
       .then(setCurrentVersion)

@@ -440,7 +440,7 @@ def main() -> int:
     )
     if not options.skip_assets and not options.dry_run:
         sync_release_assets(
-            github_repo="alikon-art/DeterminFlow",
+            github_repo="ZLaoliu/DeterminFlow",
             owner=options.gitee_owner,
             repo=options.gitee_core_repo,
             tag=options.tag,
