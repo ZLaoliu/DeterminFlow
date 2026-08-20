@@ -3,7 +3,7 @@
   "official_sources": [
     {
       "id": "zlaoliu-novel-plugins",
-      "name": "DeterminFlow Novel Plugins",
+      "name": "New Novel Plugins",
       "url": "https://github.com/ZLaoliu/DeterminFlow-Novel-Plugins.git",
       "mirrors": [],
       "ref": "main"
